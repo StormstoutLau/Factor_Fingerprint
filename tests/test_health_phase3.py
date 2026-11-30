@@ -5,8 +5,6 @@ Phase 3: 衰减指标专项测试 (TDD)
 严格验证: Mann-Kendall趋势检验、多空收益衰减比、滚动IC斜率
 """
 import unittest
-import sys
-sys.path.insert(0, 'f:/Coding')
 import numpy as np
 import pandas as pd
 from Factor_Fingerprint.core.health import FactorHealthMonitor, HealthConfig

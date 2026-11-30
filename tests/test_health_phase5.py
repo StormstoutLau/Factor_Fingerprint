@@ -5,8 +5,6 @@ Phase 5: 容量指标专项测试 (TDD)
 严格验证: 有效持仓数、Top5集中度、市值加权集中度
 """
 import unittest
-import sys
-sys.path.insert(0, 'f:/Coding')
 import numpy as np
 import pandas as pd
 from Factor_Fingerprint.core.health import FactorHealthMonitor, HealthConfig

@@ -3,14 +3,18 @@
 因子指纹提取器 (Factor Fingerprinter)
 
 基于时序稳定性和截面稳定性指标，为每个因子生成描述其内在特征的指纹向量。
-采用扩展窗口 + 记忆衰退机制，避免前瞻偏差。
 
-设计哲学（与项目保持一致）：
+计算口径（与项目保持一致）：
 - 数据驱动自适应：因子管道由指纹指标自动决定
-- 前瞻偏差防护：指纹在扩展窗口上计算，无未来信息泄露
+- 全样本一次性计算：extract_fingerprint 在调用方传入的样本上一次性算完全部指标，
+  不做逐期滚动。因此「不使用未来信息」由调用方的切片保证——传入 t 日之前的面板，
+  得到的就是 t 日可得的指纹。指标内部不持有任何 t 之后的数据。
+- 记忆衰退：仅 rank_autocorr 使用指数衰减加权（半衰期 decay_halflife），
+  其余指标对窗口内各期等权
 - 中间状态追踪：指纹历史可追溯
 """
 
+import math
 from typing import Dict, Any, List, Optional, Tuple, NamedTuple
 from dataclasses import dataclass, field
 from enum import Enum
@@ -52,6 +56,9 @@ class FactorFingerprint(NamedTuple):
     complexity_need: float = np.nan         # 处理复杂度需求
     snr_estimate: float = np.nan            # 信噪比估计
 
+    # 元信息（追加在末尾以保持既有位置参数兼容）
+    n_periods: int = 0                      # 指纹所用面板期数；0 = 未知
+
     def to_dict(self) -> Dict[str, float]:
         return {
             'ar1_median': self.ar1_median,
@@ -67,6 +74,7 @@ class FactorFingerprint(NamedTuple):
             'sd_score': self.sd_score,
             'complexity_need': self.complexity_need,
             'snr_estimate': self.snr_estimate,
+            'n_periods': self.n_periods,
         }
 
 
@@ -74,8 +82,8 @@ class FactorFingerprint(NamedTuple):
 class FingerprintConfig:
     """指纹提取配置"""
     min_window: int = 24                # 最短计算窗口（期数）
-    decay_halflife: int = 12            # 记忆衰退半衰期
-    min_obs_per_stock: int = 12         # 每只股票最少有效观测数
+    decay_halflife: int = 12            # 记忆衰退半衰期（权重减半所需期数）
+    min_obs_per_stock: int = 12         # 每只股票最少有效 AR(1) 回归对数
     min_stocks: int = 10                # 最少股票数才计算中位数
     min_cv_threshold: float = 0.01      # 变异系数最小阈值（避免常数序列）
     js_bins: int = 20                   # JS散度直方图分箱数
@@ -88,7 +96,7 @@ class FactorFingerprinter:
     因子指纹提取器
 
     为每个因子生成描述其时序稳定性和截面稳定性的指纹向量。
-    采用扩展窗口 + 记忆衰退机制，避免前瞻偏差。
+    在调用方给定的样本上一次性计算；无未来信息依赖调用方切片保证。
 
     Usage:
         fingerprinter = FactorFingerprinter(
@@ -153,7 +161,8 @@ class FactorFingerprinter:
             coverage_ratio=coverage,
             sd_score=sd_score,
             complexity_need=complexity,
-            snr_estimate=snr
+            snr_estimate=snr,
+            n_periods=int(factor_data.shape[0])
         )
 
         logger.info(f"Fingerprint extracted: AR(1)={ar1:.4f}, RankAC={rank_ac:.4f}, SD_Score={sd_score:.4f}")
@@ -163,33 +172,39 @@ class FactorFingerprinter:
 
     def _compute_ar1_median(self, factor_data: pd.DataFrame) -> float:
         """
-        计算AR(1)系数中位数（改进版：带有效样本筛选）
+        计算AR(1)系数中位数（带有效样本筛选）
 
         对每只股票拟合AR(1)模型，取系数中位数。
-        过滤掉有效样本不足或变异系数过低的股票。
+        回归对 (x_{t-1}, x_t) 必须在面板索引上时间相邻：先 shift(1) 再成对去
+        NaN，跨缺口的期次自然产出 NaN 对而不参与拟合（先 dropna 再取相邻会把
+        不相邻的两期当作 lag-1）。过滤掉有效回归对不足或变异系数过低的股票。
         """
         ar1_values = []
 
         for col in factor_data.columns:
-            series = factor_data[col].dropna()
+            series = factor_data[col]
+            lagged = series.shift(1)
+            mask = series.notna() & lagged.notna()
 
-            # 筛选1：有效样本数
-            if len(series) < self.config.min_obs_per_stock:
+            # 筛选1：有效回归对数
+            if int(mask.sum()) < self.config.min_obs_per_stock:
                 continue
 
+            observed = series[mask]
+
             # 筛选2：变异系数（避免常数序列）
-            mean_val = series.mean()
+            mean_val = observed.mean()
             if abs(mean_val) < 1e-10:
-                cv = series.std()
+                cv = observed.std()
             else:
-                cv = series.std() / abs(mean_val)
+                cv = observed.std() / abs(mean_val)
             if cv < self.config.min_cv_threshold:
                 continue
 
             # 拟合AR(1): x_t = c + phi * x_{t-1} + epsilon_t
             try:
-                y = series.values[1:]
-                x = series.values[:-1]
+                y = observed.values
+                x = lagged[mask].values
                 # 添加常数项
                 x_with_const = np.column_stack([np.ones(len(x)), x])
                 beta = np.linalg.lstsq(x_with_const, y, rcond=None)[0]
@@ -382,9 +397,11 @@ class FactorFingerprinter:
             if len(current) < 10 or len(future) < 10:
                 continue
 
-            # 计算共同范围
+            # 计算共同范围；恒定/非有限截面无法分箱，跳过该期对
             min_val = min(current.min(), future.min())
             max_val = max(current.max(), future.max())
+            if not (np.isfinite(min_val) and np.isfinite(max_val)) or max_val <= min_val:
+                continue
             bins = np.linspace(min_val, max_val, self.config.js_bins + 1)
 
             hist1, _ = np.histogram(current, bins=bins, density=True)
@@ -463,11 +480,14 @@ class FactorFingerprinter:
         if np.isnan(skew_std) or np.isnan(kurt_std):
             return np.nan
 
-        # 偏度和峰度的波动越大，说明分布越不稳定，越需要复杂处理
+        # 偏度和峰度的波动越大，说明分布越不稳定，越需要复杂处理。
+        # 条件表达式优先级低于算术运算，故 JS 项必须单独求值后再相加，
+        # 否则 js_mean 为 NaN 时整个加权和被清零。
+        js_term = 0.2 * np.clip(js_mean / 0.5, 0, 1) if not np.isnan(js_mean) else 0.0
         complexity = (
             0.4 * np.clip(skew_std / 2, 0, 1) +
             0.4 * np.clip(kurt_std / 5, 0, 1) +
-            0.2 * np.clip(js_mean / 0.5, 0, 1) if not np.isnan(js_mean) else 0
+            js_term
         )
 
         return float(min(complexity, 1.0))
@@ -494,10 +514,15 @@ class FactorFingerprinter:
     # ==================== 工具方法 ====================
 
     def _exponential_weights(self, n_periods: int) -> np.ndarray:
-        """生成指数衰减权重，半衰期由 decay_halflife 控制"""
+        """生成指数衰减权重，半衰期由 decay_halflife 控制。
+
+        半衰期口径 = 权重减半所需期数，故衰减常数为 ln(2)/halflife
+        （与 pandas ewm(halflife=...) 的 α = 1 - exp(-ln2/halflife) 同构）；
+        用 1/halflife 会使半衰期处的权重比为 e 而非 2。
+        """
         if n_periods <= 0:
             return np.ones(1)
-        raw = np.exp(-np.arange(n_periods)[::-1] / self.config.decay_halflife)
+        raw = np.exp(-math.log(2.0) * np.arange(n_periods)[::-1] / self.config.decay_halflife)
         return raw / raw.sum()
 
     def batch_extract(self,

@@ -4,16 +4,23 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "factor-fingerprint"
-version = "1.0.0"
+version = "1.1.0"
 description = "Factor Fingerprint - 因子指纹与语义理解模块"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
     "numpy",
     "pandas",
     "scipy",
     "statsmodels",
+    "jieba",
 ]
 
-[tool.setuptools.packages.find]
-where = [".."]
-include = ["Factor_Fingerprint*"]
+# 显式映射：包名与本仓目录名解耦，不再依赖父目录布局
+# （旧写法 where=[".."] + include=["Factor_Fingerprint*"] 在任意目录名 checkout 时
+#   会静默产出空 wheel，且 sdist 无法构建）
+[tool.setuptools]
+packages = ["Factor_Fingerprint", "Factor_Fingerprint.core"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+Factor_Fingerprint = "."

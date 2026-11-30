@@ -164,6 +164,28 @@ class FinancialKnowledgeGraph:
     def __init__(self):
         self.entities = {}
         self._build_core_graph()
+        self._build_alias_index()
+
+    def _build_alias_index(self):
+        """建立 alias/主名 → 主名 的解析表。
+
+        主名先于别名写入，避免某实体的别名恰是另一实体的主名时被抢占。
+        此前 disambiguate 只接受主名，jieba 产出的别名（'市盈率' 等）
+        一律 `candidate not in self.entities` 被跳过，Layer 3 实际不产出。
+        """
+        index = {}
+        for name in self.entities:
+            index.setdefault(str(name).lower(), name)
+        for name, entity in self.entities.items():
+            for alias in entity.aliases:
+                index.setdefault(str(alias).lower(), name)
+        self._alias_index = index
+
+    def resolve(self, candidate: str):
+        """把候选词（主名或别名）解析为实体主名；无法解析返回 None。"""
+        if candidate is None:
+            return None
+        return self._alias_index.get(str(candidate).strip().lower())
 
     def _build_core_graph(self):
         """构建核心知识图谱"""
@@ -228,10 +250,11 @@ class FinancialKnowledgeGraph:
         best_score = 0
 
         for candidate in candidates:
-            if candidate not in self.entities:
+            entity_name = self.resolve(candidate)
+            if entity_name is None:
                 continue
 
-            entity = self.entities[candidate]
+            entity = self.entities[entity_name]
             score = 0
 
             if entity.name in text:
@@ -242,7 +265,7 @@ class FinancialKnowledgeGraph:
 
             if score > best_score:
                 best_score = score
-                best_match = candidate
+                best_match = entity_name
 
         return best_match
 
@@ -287,6 +310,17 @@ class SemanticMatcher:
         },
     }
 
+    @staticmethod
+    def _pattern_fragments(pattern: str) -> List[str]:
+        """pattern 的字符二元组，用于次级（0.5 档）匹配。
+
+        旧实现 `for word in pattern` 迭代的是字符串本身，word 恒为单字符，
+        `len(word) > 1` 永假 → 0.5 档分支从未执行，match 退化为纯子串匹配。
+        """
+        if len(pattern) <= 1:
+            return [pattern]
+        return [pattern[i:i + 2] for i in range(len(pattern) - 1)]
+
     def match(self, text: str, top_k: int = 3) -> List[Dict]:
         """关键词匹配"""
         results = []
@@ -300,11 +334,13 @@ class SemanticMatcher:
                     max_similarity = 1.0
                     matched_pattern = pattern
                     break
-                for word in pattern:
-                    if word in text and len(word) > 1:
+                for fragment in self._pattern_fragments(pattern):
+                    if len(fragment) > 1 and fragment in text:
                         max_similarity = max(max_similarity, 0.5)
                         if not matched_pattern:
                             matched_pattern = pattern
+                if max_similarity == 1.0:
+                    break
 
             if max_similarity > 0:
                 results.append({
@@ -343,18 +379,23 @@ class FactorSemanticUnderstanding:
         # Layer 2: 语义角色
         rule.semantic_roles = self.srl.extract_semantic_roles(text)
 
-        # Layer 3: 知识图谱消歧
+        # Layer 3: 知识图谱消歧（去重 + 先出现者优先，避免后提及实体覆盖前者）
         candidates = self._extract_candidates(tokens)
+        matched_names: List[str] = []
         for candidate in candidates:
             match = self.kg.disambiguate(text, [candidate])
-            if match:
-                entity = self.kg.entities[match]
-                if entity.entity_type == 'factor':
+            if match and match not in matched_names:
+                matched_names.append(match)
+
+        for name in matched_names:
+            entity = self.kg.entities[name]
+            if entity.entity_type == 'factor':
+                if rule.category is None:
                     rule.category = entity.category_hint
-                elif entity.entity_type == 'metric':
-                    rule.data_sources.append(entity.name)
-                    if not rule.category:
-                        rule.category = entity.category_hint
+            elif entity.entity_type == 'metric':
+                rule.data_sources.append(entity.name)
+                if not rule.category:
+                    rule.category = entity.category_hint
 
         # Layer 4: 语义相似度匹配
         rule.knowledge_graph_matches = self.matcher.match(text)

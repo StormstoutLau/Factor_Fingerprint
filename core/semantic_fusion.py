@@ -3,6 +3,10 @@
 语义-统计融合模块
 
 实现"先验引导，后验校准"的混合决策体系。
+
+后验校准采用正态-正态共轭更新（Murphy 2007 §2.2 式 (19)(20) 的 n=1 形态）：
+语义先验给出 AR(1) 的先验分布，统计指纹给出观测值，后验精度 = 先验精度 + 观测精度。
+数据充足度（期数 × 截面覆盖率 × 指纹有效性）通过放大观测噪声体现「数据薄则先验主导」。
 核心组件：
 - SemanticPrior: 语义先验，将语义分析结果转换为统计先验分布
 - BayesianFactorClassifier: 贝叶斯分类器，支持语义先验的融合分类
@@ -20,6 +24,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 import numpy as np
 import logging
+from scipy import stats
 
 from .fingerprint import FactorFingerprint, FactorType
 from .classifier import ClassificationResult, AdaptiveFactorClassifier, ClassificationConfig
@@ -122,6 +127,9 @@ class SemanticPrior:
         # 优先使用 category 映射
         if rule.category and rule.category in cls.CATEGORY_TO_TYPE:
             factor_type = cls.CATEGORY_TO_TYPE[rule.category]
+        # category 缺失时回退到语义层推断的稳定性（STABILITY_TO_TYPE 此前无引用）
+        elif getattr(rule, 'inferred_factor_type', None) in cls.STABILITY_TO_TYPE:
+            factor_type = cls.STABILITY_TO_TYPE[rule.inferred_factor_type]
         
         # 计算先验强度
         prior_strength = rule.category_confidence * 0.8
@@ -154,6 +162,39 @@ class SemanticPrior:
         return cls.from_extracted_rule(rule)
 
 
+def estimate_data_sufficiency(data_months: int, fingerprint: FactorFingerprint) -> float:
+    """数据充足度 [0, 1]，全仓唯一定义。
+
+    三个分量：期数、截面覆盖率、指纹有效性。
+    - 期数：优先用调用方给的 data_months，其次用指纹自带的 n_periods；
+      两者都未知时不降权（指纹的 min_window 已保证下限）
+    - 覆盖率：以 0.8 为满分基准；未知时不降权
+    - 有效性：ar1 / rank_autocorr / sd_score 的可用比例
+    AR(1) 不可用时直接返回 0 —— 没有统计证据谈不上「数据充足」。
+    """
+    if np.isnan(fingerprint.ar1_median):
+        return 0.0
+
+    months = data_months or getattr(fingerprint, 'n_periods', 0) or 0
+    period_score = min(months / 24.0, 1.0) if months > 0 else 1.0
+
+    coverage = getattr(fingerprint, 'coverage_ratio', np.nan)
+    if np.isnan(coverage):
+        coverage_score = 1.0
+    else:
+        coverage_score = min(float(coverage) / 0.8, 1.0)
+
+    validity_score = 0.0
+    if not np.isnan(fingerprint.ar1_median):
+        validity_score += 0.5
+    if not np.isnan(fingerprint.rank_autocorr):
+        validity_score += 0.3
+    if not np.isnan(fingerprint.sd_score):
+        validity_score += 0.2
+
+    return float(np.clip(0.5 * period_score + 0.3 * coverage_score + 0.2 * validity_score, 0.0, 1.0))
+
+
 # =============================================================================
 # 贝叶斯分类器
 # =============================================================================
@@ -172,102 +213,104 @@ class BayesianFactorClassifier(AdaptiveFactorClassifier):
     
     def classify_with_prior(self,
                            fingerprint: FactorFingerprint,
-                           prior: Optional[SemanticPrior] = None
+                           prior: Optional[SemanticPrior] = None,
+                           data_sufficiency: Optional[float] = None
                            ) -> ClassificationResult:
         """
-        支持语义先验的分类
-        
+        支持语义先验的贝叶斯融合分类（共轭正态-正态后验）
+
         Parameters
         ----------
         fingerprint : FactorFingerprint
             因子指纹（统计证据）
         prior : SemanticPrior, optional
             语义先验
-            
+        data_sufficiency : float, optional
+            调用方给出的数据充足度 [0, 1]；None 时由指纹自身推得
+
         Returns
         -------
         ClassificationResult
-            融合后的分类结果
+            后验派生的分类结果；confidence = 后验落在胜出类别域内的概率
         """
-        # 纯统计分类（基准）
-        statistical = self.classify(fingerprint)
-        
         # 无先验：退化为纯统计
-        if prior is None or prior.prior_strength <= 0:
-            return statistical
-        
-        # 数据无效（NaN）但语义先验存在：信任语义
-        if np.isnan(fingerprint.ar1_median):
-            return ClassificationResult(
-                primary_type=prior.expected_type,
-                primary_prob=prior.confidence,
-                confidence=prior.confidence * 0.7,
-                is_hard=False
-            )
-        
-        # 一致：提升置信度
-        if statistical.primary_type == prior.expected_type:
-            boosted_confidence = min(
-                statistical.confidence * (1 + prior.prior_strength * 0.3),
-                1.0
-            )
-            return ClassificationResult(
-                primary_type=statistical.primary_type,
-                primary_prob=statistical.primary_prob,
-                secondary_type=statistical.secondary_type,
-                secondary_prob=statistical.secondary_prob,
-                confidence=boosted_confidence,
-                is_hard=(boosted_confidence > 0.8)
-            )
-        
-        # 冲突：数据充足时信任统计，但标记为软分类
-        # 计算后验概率（简化版贝叶斯更新）
-        prior_prob = prior.prior_strength
-        likelihood_prob = statistical.primary_prob
-        
-        # 数据充足度影响权重
-        data_weight = self._estimate_data_weight(fingerprint)
-        
-        if data_weight > 0.7:
-            # 数据充足：统计主导
-            return ClassificationResult(
-                primary_type=statistical.primary_type,
-                primary_prob=statistical.primary_prob,
-                secondary_type=prior.expected_type,
-                secondary_prob=prior.confidence * (1 - data_weight),
-                confidence=statistical.confidence * 0.7,
-                is_hard=False
-            )
-        else:
-            # 数据不足：语义主导
-            return ClassificationResult(
-                primary_type=prior.expected_type,
-                primary_prob=prior.confidence,
-                secondary_type=statistical.primary_type,
-                secondary_prob=statistical.primary_prob * data_weight,
-                confidence=prior.confidence * 0.7,
-                is_hard=False
-            )
-    
-    def _estimate_data_weight(self, fingerprint: FactorFingerprint) -> float:
-        """
-        估计数据充足度权重
-        
-        基于指纹的可靠性指标。
-        """
-        # 简化：基于 AR(1) 的置信度
-        if np.isnan(fingerprint.ar1_median):
-            return 0.0
-        
-        # AR(1) 越远离边界，数据越可靠
-        ar1 = fingerprint.ar1_median
-        distance_to_boundary = min(
-            abs(ar1 - self.config.static_ar1_threshold),
-            abs(ar1 - self.config.dynamic_ar1_threshold)
-        )
-        
-        return min(distance_to_boundary * 5, 1.0)
+        if prior is None or prior.prior_strength <= 0 or prior.expected_type is FactorType.UNKNOWN:
+            return self.classify(fingerprint)
 
+        # 数据无效（NaN）但语义先验存在：信任语义，且不得标为硬分类
+        if np.isnan(fingerprint.ar1_median):
+            return ClassificationResult(
+                primary_type=prior.expected_type,
+                primary_prob=prior.confidence,
+                confidence=prior.confidence * 0.7,
+                is_hard=False
+            )
+
+        if data_sufficiency is None:
+            data_sufficiency = estimate_data_sufficiency(0, fingerprint)
+
+        mu_n, sd_n = self._posterior_ar1(fingerprint, prior, data_sufficiency)
+        probs = self._class_probabilities(mu_n, sd_n)
+
+        ordered = sorted(
+            [(FactorType.STATIC, probs['static']),
+             (FactorType.MIXED, probs['mixed']),
+             (FactorType.DYNAMIC, probs['dynamic'])],
+            key=lambda x: x[1],
+            reverse=True
+        )
+        primary_type, primary_prob = ordered[0]
+        secondary_type, secondary_prob = ordered[1]
+
+        # 与先验冲突时不得标为硬分类（INV-9）
+        agrees_with_prior = (primary_type == prior.expected_type)
+
+        return ClassificationResult(
+            primary_type=primary_type,
+            primary_prob=primary_prob,
+            secondary_type=secondary_type,
+            secondary_prob=secondary_prob,
+            confidence=primary_prob,
+            is_hard=bool(agrees_with_prior and primary_prob > 0.8)
+        )
+
+    def _posterior_ar1(self,
+                       fingerprint: FactorFingerprint,
+                       prior: SemanticPrior,
+                       data_sufficiency: float
+                       ) -> Tuple[float, float]:
+        """AR(1) 的正态-正态共轭后验，返回 (后验均值, 后验标准差)。
+
+        先验强度通过收窄先验标准差进入（strength=1 → 用表格原值，越小越弥散）；
+        数据充足度通过放大观测噪声进入（充足度越低，观测越不可信）。
+        """
+        mu_p, sd_p = prior.to_ar1_prior()
+        strength = max(float(prior.prior_strength), 1e-6)
+        sigma_p = sd_p / strength
+        sigma_x = self.config.ar1_obs_sigma / max(float(data_sufficiency), 0.05)
+
+        prec_p = 1.0 / sigma_p ** 2
+        prec_x = 1.0 / sigma_x ** 2
+        kappa = prec_p + prec_x
+
+        mu_n = (mu_p * prec_p + float(fingerprint.ar1_median) * prec_x) / kappa
+        return float(mu_n), float(kappa ** -0.5)
+
+    def _class_probabilities(self, mu: float, sd: float) -> Dict[str, float]:
+        """后验 N(mu, sd^2) 落在三个类别判定域内的概率（三者之和恒为 1）。"""
+        s_threshold = self.config.static_ar1_threshold
+        d_threshold = self.config.dynamic_ar1_threshold
+        p_static = float(stats.norm.sf(s_threshold, loc=mu, scale=sd))
+        p_dynamic = float(stats.norm.cdf(d_threshold, loc=mu, scale=sd))
+        p_mixed = max(0.0, 1.0 - p_static - p_dynamic)
+        total = p_static + p_dynamic + p_mixed
+        if total <= 0:
+            return {'static': 1 / 3, 'mixed': 1 / 3, 'dynamic': 1 / 3}
+        return {
+            'static': p_static / total,
+            'mixed': p_mixed / total,
+            'dynamic': p_dynamic / total,
+        }
 
 # =============================================================================
 # 冲突仲裁引擎
@@ -347,7 +390,9 @@ class ConflictArbitrator:
             secondary_type=statistical.secondary_type,
             secondary_prob=statistical.secondary_prob,
             confidence=min(statistical.confidence * 1.1, 1.0),
-            is_hard=True,
+            # 一致性锁定不能把软分类升级为硬分类：没有统计证据的冷启动
+            # 即使语义自洽也仍是软结论（旧实现无条件 is_hard=True）
+            is_hard=bool(statistical.is_hard),
             conflict_reason=None,
             diagnosis=None
         )
@@ -459,30 +504,37 @@ class SemanticStatisticalFusion:
         ArbitratedResult
             融合分类结果
         """
-        # Step 1: 语义分析
+        # Step 1: 语义先验
         semantic_prior = SemanticPrior.from_description(description)
         logger.info(f"Semantic analysis: {semantic_prior.expected_type.value}, "
                    f"confidence={semantic_prior.confidence:.2f}")
-        
-        # Step 2: 统计分类（带先验）
-        statistical_result = self.classifier.classify_with_prior(
-            fingerprint, semantic_prior
-        )
-        logger.info(f"Statistical classification: {statistical_result.primary_type.value}, "
-                   f"confidence={statistical_result.confidence:.2f}")
-        
-        # Step 3: 计算数据充足度
+
+        # Step 2: 数据充足度（全仓单点计算后透传）
         data_sufficiency = self._compute_data_sufficiency(data_months, fingerprint)
-        
-        # Step 4: 冲突仲裁
-        if semantic_prior.expected_type == statistical_result.primary_type:
-            # 一致：直接返回
-            return self.arbitrator._high_confidence_lock(statistical_result)
-        
-        return self.arbitrator.arbitrate(
-            semantic_prior, statistical_result, data_sufficiency
+
+        # Step 3: 唯一数值融合点 —— 共轭后验
+        fused = self.classifier.classify_with_prior(
+            fingerprint, semantic_prior, data_sufficiency
         )
-    
+        logger.info(f"Fused classification: {fused.primary_type.value}, "
+                   f"confidence={fused.confidence:.2f}")
+
+        # Step 4: 后验仍与先验冲突时，交规则仲裁降级
+        if (semantic_prior.expected_type is not FactorType.UNKNOWN
+                and fused.primary_type != semantic_prior.expected_type):
+            return self.arbitrator.arbitrate(semantic_prior, fused, data_sufficiency)
+
+        return ArbitratedResult(
+            primary_type=fused.primary_type,
+            primary_prob=fused.primary_prob,
+            secondary_type=fused.secondary_type,
+            secondary_prob=fused.secondary_prob,
+            confidence=fused.confidence,
+            is_hard=fused.is_hard,
+            conflict_reason=None,
+            diagnosis=None,
+        )
+
     def classify_batch(self,
                        descriptions: Dict[str, str],
                        fingerprints: Dict[str, FactorFingerprint],
@@ -507,6 +559,9 @@ class SemanticStatisticalFusion:
         """
         results = {}
         for name in descriptions:
+            if name not in fingerprints:
+                logger.warning(
+                    f"因子 {name} 缺少指纹，按冷启动处理（仅语义证据，结论不标硬分类）")
             fp = fingerprints.get(name, FactorFingerprint())
             months = data_months.get(name, 0) if data_months else 0
             results[name] = self.classify(descriptions[name], fp, months)
@@ -516,21 +571,5 @@ class SemanticStatisticalFusion:
                                    data_months: int,
                                    fingerprint: FactorFingerprint
                                    ) -> float:
-        """
-        计算数据充足度
-        
-        综合考虑数据长度和指纹质量。
-        """
-        # 基础充足度：基于数据长度
-        length_score = min(data_months / 24, 1.0)
-        
-        # 质量分数：基于指纹有效性
-        quality_score = 0.0
-        if not np.isnan(fingerprint.ar1_median):
-            quality_score += 0.5
-        if not np.isnan(fingerprint.rank_autocorr):
-            quality_score += 0.3
-        if not np.isnan(fingerprint.sd_score):
-            quality_score += 0.2
-        
-        return length_score * 0.6 + quality_score * 0.4
+        """数据充足度（委托 estimate_data_sufficiency，全仓单点定义）"""
+        return estimate_data_sufficiency(data_months, fingerprint)

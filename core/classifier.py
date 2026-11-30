@@ -28,7 +28,7 @@ class ClassificationConfig:
     dynamic_ar1_threshold: float = 0.40      # AR(1) < 0.40 → 动态
     soft_boundary: bool = True               # 是否使用软边界
     sigmoid_steepness: float = 10.0          # sigmoid陡峭度
-    mixed_zone_width: float = 0.10           # 混合区半宽
+    ar1_obs_sigma: float = 0.03              # AR(1) 中位数的观测噪声（共轭后验用）
 
 
 @dataclass
@@ -51,9 +51,10 @@ class AdaptiveFactorClassifier:
 
     Usage:
         classifier = AdaptiveFactorClassifier()
-        classification = classifier.classify(fingerprint)
-        print(f"因子类型: {classification['hard_class']}")
-        print(f"静态概率: {classification['soft_prob']['static']:.2%}")
+        result = classifier.classify(fingerprint)
+        print(f"因子类型: {result.primary_type.value}")
+        print(f"主类别概率: {result.primary_prob:.2%}")
+        print(f"置信度: {result.confidence:.2%}")
     """
 
     def __init__(self, config: Optional[ClassificationConfig] = None):
@@ -80,7 +81,8 @@ class AdaptiveFactorClassifier:
             return ClassificationResult(
                 primary_type=FactorType.UNKNOWN,
                 primary_prob=0.0,
-                confidence=0.0
+                confidence=0.0,
+                is_hard=False,
             )
 
         # 硬分类
@@ -91,9 +93,6 @@ class AdaptiveFactorClassifier:
             soft_prob = self._soft_classify(ar1)
         else:
             soft_prob = self._hard_to_soft(hard_class)
-
-        # 置信度
-        confidence = self._compute_confidence(ar1, hard_class)
 
         # 确定主次类型
         sorted_probs = sorted(
@@ -111,6 +110,15 @@ class AdaptiveFactorClassifier:
         if secondary_prob <= 0:
             secondary_type = None
             secondary_prob = 0.0
+
+        # 置信度必须描述 primary_type。软分类模式直接取胜出类别的概率；
+        # 硬分类模式下 primary_type == hard_class，取该类别的边界距离。
+        # 旧实现用 hard_class 的边界距离配 soft argmax 的 primary_type，
+        # 两者分叉时会出现「primary=STATIC / confidence=1.0 / is_hard=True」。
+        if self.config.soft_boundary:
+            confidence = primary_prob
+        else:
+            confidence = self._compute_confidence(ar1, primary_type)
 
         return ClassificationResult(
             primary_type=primary_type,
@@ -172,7 +180,7 @@ class AdaptiveFactorClassifier:
         return prob
 
     def _compute_confidence(self, ar1: float, hard_class: FactorType) -> float:
-        """计算分类置信度"""
+        """按类别判定域的边界距离计算置信度（硬分类模式用）"""
         s_threshold = self.config.static_ar1_threshold
         d_threshold = self.config.dynamic_ar1_threshold
 
@@ -189,17 +197,6 @@ class AdaptiveFactorClassifier:
         # 归一化到[0, 1]
         confidence = min(abs(distance) / 0.2, 1.0)
         return float(confidence)
-
-    def _is_in_boundary_zone(self, ar1: float) -> bool:
-        """检查是否在边界区域"""
-        s_threshold = self.config.static_ar1_threshold
-        d_threshold = self.config.dynamic_ar1_threshold
-        width = self.config.mixed_zone_width
-
-        return (
-            abs(ar1 - s_threshold) < width or
-            abs(ar1 - d_threshold) < width
-        )
 
     def batch_classify(self,
                        fingerprints: Dict[str, FactorFingerprint]
@@ -237,13 +234,29 @@ class AdaptiveFactorClassifier:
         return pd.DataFrame(data)
 
     def get_summary(self, df: pd.DataFrame) -> Dict[str, Any]:
-        """获取分类汇总统计"""
+        """获取分类汇总统计
+
+        输入契约 = get_classification_summary() 的输出表；空表返回全 0 计数。
+        """
+        counts: Dict[str, int] = {}
+        if not df.empty and 'primary_type' in df.columns:
+            counts = {str(k): int(v) for k, v in df['primary_type'].value_counts().items()}
+
+        if df.empty or 'confidence' not in df.columns:
+            avg_confidence = float('nan')
+        else:
+            avg_confidence = float(df['confidence'].mean())
+
+        hard_count = 0
+        if not df.empty and 'is_hard' in df.columns:
+            hard_count = int(df['is_hard'].sum())
+
         return {
-            'total_factors': len(df),
-            'static_count': (df['hard_class'] == 'static').sum(),
-            'dynamic_count': (df['hard_class'] == 'dynamic').sum(),
-            'mixed_count': (df['hard_class'] == 'mixed').sum(),
-            'boundary_count': df['is_boundary'].sum(),
-            'avg_confidence': df['confidence'].mean(),
-            'avg_ar1': df['ar1_median'].mean()
+            'total_factors': int(len(df)),
+            'static_count': counts.get(FactorType.STATIC.value, 0),
+            'dynamic_count': counts.get(FactorType.DYNAMIC.value, 0),
+            'mixed_count': counts.get(FactorType.MIXED.value, 0),
+            'unknown_count': counts.get(FactorType.UNKNOWN.value, 0),
+            'hard_count': hard_count,
+            'avg_confidence': avg_confidence,
         }

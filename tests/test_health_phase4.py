@@ -5,8 +5,6 @@ Phase 4: 拥挤度指标专项测试 (TDD)
 严格验证: 配对相关性集中度、持仓集中度HHI、换手率、收益反转
 """
 import unittest
-import sys
-sys.path.insert(0, 'f:/Coding')
 import numpy as np
 import pandas as pd
 from Factor_Fingerprint.core.health import FactorHealthMonitor, HealthConfig

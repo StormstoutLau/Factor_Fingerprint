@@ -57,7 +57,6 @@ class MonitorConfig:
     short_threshold: float = 0.3    # 快速警报阈值（指纹距离）
     medium_threshold: float = 0.2   # 标准警报阈值
     long_threshold: float = 0.15    # 长期警报阈值
-    migration_consecutive: int = 3  # 连续几期变化才触发迁移
     enable_smooth_transition: bool = True  # 是否启用平滑过渡
 
 
@@ -346,7 +345,9 @@ class FactorFingerprintMonitor:
                 vec2.append(v2)
 
         if not vec1:
-            return 0.0
+            # 没有任何可比的指标对：这是「不可比」而不是「零漂移」。
+            # 返回 0.0 会恰好在数据最不足时压制迁移告警。
+            return float('nan')
 
         vec1 = np.array(vec1)
         vec2 = np.array(vec2)
@@ -363,9 +364,10 @@ class FactorFingerprintMonitor:
         for i in range(len(fingerprints)):
             for j in range(i + 1, len(fingerprints)):
                 d = self._compute_fingerprint_distance(fingerprints[i], fingerprints[j])
-                distances.append(d)
+                if not np.isnan(d):
+                    distances.append(d)
 
-        return float(np.mean(distances)) if distances else 0.0
+        return float(np.mean(distances)) if distances else float('nan')
 
     def get_migration_summary(self,
                               factor_name: Optional[str] = None

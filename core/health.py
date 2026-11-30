@@ -191,7 +191,6 @@ class FactorHealthMonitor:
                         factor_data: pd.DataFrame,
                         returns_data: Optional[pd.DataFrame] = None,
                         market_cap_data: Optional[pd.DataFrame] = None,
-                        volume_data: Optional[pd.DataFrame] = None,
                         ) -> FactorHealthReport:
         """
         评估因子健康度
@@ -208,13 +207,17 @@ class FactorHealthMonitor:
             收益面板数据，用于IC计算和收益反转
         market_cap_data : pd.DataFrame, optional
             市值面板数据，用于容量计算
-        volume_data : pd.DataFrame, optional
-            成交量面板数据，用于流动性计算
 
         Returns
         -------
         FactorHealthReport
             健康度综合报告
+
+        Notes
+        -----
+        曾有的 volume_data 参数已删除：它被接受、被透传、被文档描述，
+        但从未参与任何计算——保留等于向调用方谎称「流动性已计入」。
+        成交量维度的实现属独立 feature。
         """
         # 检查数据充足性
         sufficient, msg = self._check_data_sufficiency(factor_data, returns_data)
@@ -303,7 +306,6 @@ class FactorHealthMonitor:
                               factor_dict: Dict[str, pd.DataFrame],
                               returns_data: Optional[pd.DataFrame] = None,
                               market_cap_data: Optional[pd.DataFrame] = None,
-                              volume_data: Optional[pd.DataFrame] = None,
                               ) -> Dict[str, FactorHealthReport]:
         """
         批量评估多个因子的健康度
@@ -316,8 +318,6 @@ class FactorHealthMonitor:
             收益面板数据
         market_cap_data : pd.DataFrame, optional
             市值面板数据
-        volume_data : pd.DataFrame, optional
-            成交量面板数据
 
         Returns
         -------
@@ -328,7 +328,7 @@ class FactorHealthMonitor:
         for name, data in factor_dict.items():
             logger.info(f"Evaluating health for {name}...")
             results[name] = self.evaluate_health(
-                name, data, returns_data, market_cap_data, volume_data
+                name, data, returns_data, market_cap_data
             )
         return results
 
@@ -782,9 +782,10 @@ class FactorHealthMonitor:
         ic_series = self._compute_ic_series(factor_data, returns_data)
         if len(ic_series) < 3:
             return 50.0, metrics, alerts
+        ic_values = ic_series.to_numpy(dtype=float)
 
         # 1. IC IR
-        ic_ir = self._compute_ic_ir(ic_series)
+        ic_ir = self._compute_ic_ir(ic_values)
         metrics['ic_ir'] = ic_ir
 
         if not np.isnan(ic_ir) and ic_ir < self.config.efficacy_icir_threshold:
@@ -796,11 +797,11 @@ class FactorHealthMonitor:
             ))
 
         # 2. 滚动IC均值
-        rolling_ic_mean = self._compute_rolling_ic_mean(ic_series)
+        rolling_ic_mean = self._compute_rolling_ic_mean(ic_values)
         metrics['rolling_ic_mean'] = rolling_ic_mean
 
         # 3. IC胜率
-        ic_win_rate = self._compute_ic_win_rate(ic_series)
+        ic_win_rate = self._compute_ic_win_rate(ic_values)
         metrics['ic_win_rate'] = ic_win_rate
 
         if not np.isnan(ic_win_rate) and ic_win_rate < self.config.efficacy_ic_win_rate_threshold:
@@ -812,7 +813,7 @@ class FactorHealthMonitor:
             ))
 
         # 4. IC自相关
-        ic_autocorr = self._compute_ic_autocorr(ic_series)
+        ic_autocorr = self._compute_ic_autocorr(ic_values)
         metrics['ic_autocorr'] = ic_autocorr
 
         # 综合得分
@@ -833,34 +834,61 @@ class FactorHealthMonitor:
     def _compute_ic_series(self,
                            factor_data: pd.DataFrame,
                            returns_data: pd.DataFrame,
-                           ) -> np.ndarray:
+                           ) -> pd.Series:
         """
         计算 Rank IC 序列
 
-        每期截面因子值与下期收益的Spearman秩相关系数。
+        每期截面因子值与**下一收益日**的 Spearman 秩相关系数。
+
+        配对按日期索引建立：因子日 t 对应收益索引中严格晚于 t、且不晚于下一个
+        因子日的日期。因此收益表比因子表多（或少）起始日期时不会静默错配，
+        跨度超过一个因子期的因子日会被跳过（无有效前瞻收益）。
 
         Parameters
         ----------
         factor_data : pd.DataFrame, shape (T, N)
-            因子面板数据
-        returns_data : pd.DataFrame, shape (T, N)
-            收益面板数据
+            因子面板数据，日期索引须单调递增
+        returns_data : pd.DataFrame, shape (T', N)
+            收益面板数据，日期索引须单调递增
 
         Returns
         -------
-        np.ndarray, shape (T-1,)
-            Rank IC 序列
-        """
-        ic_values = []
-        for t in range(len(factor_data) - 1):
-            rank_ic = self._compute_rank_ic(
-                factor_data.iloc[t],
-                returns_data.iloc[t + 1]
-            )
-            if not np.isnan(rank_ic):
-                ic_values.append(rank_ic)
+        pd.Series
+            以因子日期为索引的 Rank IC 序列；NaN 保留，使位置与日期一一对应
+            （下游按日期对齐市场状态时依赖该恒等性）
 
-        return np.array(ic_values)
+        Raises
+        ------
+        ValueError
+            任一面板的日期索引非单调递增
+        """
+        if not factor_data.index.is_monotonic_increasing:
+            raise ValueError("factor_data 的日期索引必须单调递增，请先 sort_index()")
+        if not returns_data.index.is_monotonic_increasing:
+            raise ValueError("returns_data 的日期索引必须单调递增，请先 sort_index()")
+
+        fac_index = factor_data.index
+        ret_index = returns_data.index
+        # 严格晚于每个因子日的第一个收益日位置
+        next_pos = ret_index.searchsorted(fac_index, side="right")
+
+        dates: List[Any] = []
+        values: List[float] = []
+        for i, t in enumerate(fac_index):
+            j = int(next_pos[i])
+            if j >= len(ret_index):
+                continue
+            forward_date = ret_index[j]
+            if i + 1 < len(fac_index) and forward_date > fac_index[i + 1]:
+                continue
+            values.append(self._compute_rank_ic(factor_data.loc[t], returns_data.iloc[j]))
+            dates.append(t)
+
+        ic = pd.Series(values, index=pd.Index(dates), dtype=float)
+        n_skipped = len(fac_index) - len(ic)
+        if n_skipped:
+            logger.debug(f"{n_skipped} 个因子日无跨度不超过一个周期的前瞻收益，已跳过")
+        return ic
 
     def _compute_rank_ic(self,
                          factor_t: pd.Series,
@@ -1180,9 +1208,10 @@ class FactorHealthMonitor:
         ic_series = self._compute_ic_series(factor_data, returns_data)
         if len(ic_series) < 6:
             return 50.0, metrics, alerts
+        ic_values = ic_series.to_numpy(dtype=float)
 
         # 1. Mann-Kendall趋势检验
-        tau, p_value = self._compute_mann_kendall(ic_series)
+        tau, p_value = self._compute_mann_kendall(ic_values)
         metrics['mk_tau'] = tau
         metrics['mk_trend_pvalue'] = p_value
 
@@ -1207,7 +1236,7 @@ class FactorHealthMonitor:
             ))
 
         # 3. 滚动IC斜率
-        ic_slope = self._compute_rolling_ic_slope(ic_series)
+        ic_slope = self._compute_rolling_ic_slope(ic_values)
         metrics['rolling_ic_slope'] = ic_slope
 
         if not np.isnan(ic_slope) and ic_slope < -0.01:
@@ -1396,8 +1425,8 @@ class FactorHealthMonitor:
         if len(ic_series) < 12:
             return 50.0, metrics, alerts
 
-        # 市场收益序列
-        market_returns = returns_data.mean(axis=1).values
+        # 市场收益序列（保留日期索引，供下游按日期对齐）
+        market_returns = returns_data.mean(axis=1)
 
         # 1. 牛熊IC比
         bull_bear_ratio = self._compute_bull_bear_ic_ratio(ic_series, market_returns)
@@ -1471,8 +1500,8 @@ class FactorHealthMonitor:
         return bull_idx, bear_idx
 
     def _compute_bull_bear_ic_ratio(self,
-                                    ic_series: np.ndarray,
-                                    market_returns: np.ndarray,
+                                    ic_series,
+                                    market_returns,
                                     ) -> float:
         """
         牛熊IC比
@@ -1481,23 +1510,38 @@ class FactorHealthMonitor:
 
         Parameters
         ----------
-        ic_series : np.ndarray, shape (T-1,)
-            IC序列
-        market_returns : np.ndarray, shape (T,)
+        ic_series : pd.Series | np.ndarray
+            IC 序列（Series 时携带因子日期索引）
+        market_returns : pd.Series | np.ndarray
             市场收益序列
 
         Returns
         -------
         float
             牛熊IC比
-        """
-        # IC对应的是 t→t+1 的预测，市场收益用 t 期
-        n = len(ic_series)
-        bull_slice = market_returns[:n] >= 0
-        bear_slice = market_returns[:n] < 0
 
-        ic_bull = ic_series[bull_slice]
-        ic_bear = ic_series[bear_slice]
+        Notes
+        -----
+        两者均为 Series 时按日期索引对齐。旧实现用 `market_returns[:len(ic)]`
+        按位置截断，而 `_compute_ic_series` 曾丢弃 NaN 项，位置与日期不再对应。
+        任一为 ndarray 时保留按位置截断的旧形态（供既有调用方使用）。
+        """
+        if isinstance(ic_series, pd.Series) and isinstance(market_returns, pd.Series):
+            mkt = market_returns.reindex(ic_series.index)
+            valid = ic_series.notna() & mkt.notna()
+            ic_v = ic_series[valid]
+            mkt_v = mkt[valid]
+        else:
+            ic_arr = np.asarray(ic_series, dtype=float)
+            mkt_arr = np.asarray(market_returns, dtype=float)
+            n = min(len(ic_arr), len(mkt_arr))
+            ic_arr, mkt_arr = ic_arr[:n], mkt_arr[:n]
+            valid = ~np.isnan(ic_arr) & ~np.isnan(mkt_arr)
+            ic_v = pd.Series(ic_arr[valid])
+            mkt_v = pd.Series(mkt_arr[valid])
+
+        ic_bull = ic_v[mkt_v >= 0]
+        ic_bear = ic_v[mkt_v < 0]
 
         if len(ic_bull) < 3 or len(ic_bear) < 3:
             return np.nan
@@ -1511,7 +1555,7 @@ class FactorHealthMonitor:
         return float(mean_bull / mean_bear)
 
     def _compute_vol_conditional_ic_corr(self,
-                                         ic_series: np.ndarray,
+                                         ic_series,
                                          returns_data: pd.DataFrame,
                                          vol_window: int = 3
                                          ) -> float:
@@ -1522,7 +1566,7 @@ class FactorHealthMonitor:
 
         Parameters
         ----------
-        ic_series : np.ndarray, shape (T-1,)
+        ic_series : pd.Series | np.ndarray
             IC序列
         returns_data : pd.DataFrame
             收益面板数据
@@ -1533,20 +1577,29 @@ class FactorHealthMonitor:
         -------
         float
             IC与波动率的相关系数
+
+        Notes
+        -----
+        ic_series 为 Series 时按日期索引对齐波动率，否则退化为按位置截断。
         """
         # 市场收益序列
-        market_ret = returns_data.mean(axis=1).values
+        market_ret = returns_data.mean(axis=1)
 
         # 滚动波动率
-        vol_series = pd.Series(market_ret).rolling(vol_window).std().values
+        vol = market_ret.rolling(vol_window).std()
 
-        # 对齐: IC[t] 对应 vol[t] (t时刻的波动率)
-        n = min(len(ic_series), len(vol_series))
-        vol_aligned = vol_series[:n]
-
-        valid = ~np.isnan(vol_aligned)
-        ic_valid = ic_series[valid]
-        vol_valid = vol_aligned[valid]
+        if isinstance(ic_series, pd.Series):
+            vol_aligned = vol.reindex(ic_series.index)
+            valid = ic_series.notna() & vol_aligned.notna()
+            ic_valid = ic_series[valid].to_numpy()
+            vol_valid = vol_aligned[valid].to_numpy()
+        else:
+            vol_series = vol.to_numpy()
+            n = min(len(ic_series), len(vol_series))
+            vol_aligned = vol_series[:n]
+            valid = ~np.isnan(vol_aligned)
+            ic_valid = np.asarray(ic_series[:n], dtype=float)[valid]
+            vol_valid = vol_aligned[valid]
 
         if len(ic_valid) < 5:
             return np.nan

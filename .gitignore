@@ -8,9 +8,13 @@ dist/
 build/
 *.egg
 
+# Secrets / local config
+.env
+.env.*
+!.env.example
+
 # Virtual environments
-venv/
-.venv/
+venv/.venv/
 env/
 
 # IDE

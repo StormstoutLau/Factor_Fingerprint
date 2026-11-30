@@ -11,10 +11,10 @@ Factor Fingerprint - 因子指纹与语义理解模块
 
 设计哲学：
 - 数据驱动自适应：因子管道由指纹指标自动决定
-- 前瞻偏差防护：指纹在扩展窗口上计算，无未来信息泄露
+- 样本切片责任：指纹在调用方给定的样本上一次性计算，前瞻安全由调用方切片保证
 - 先验知识融合：构造规则语义分析 + 统计指纹
 
-GitHub: https://github.com/StormstoutLau/factor_pipeline
+GitHub: https://github.com/StormstoutLau/Factor_Fingerprint
 """
 
 from .core.fingerprint import (
@@ -56,7 +56,15 @@ from .core.semantic import (
     extract_to_meta,
 )
 
-__version__ = "1.0.0"
+from .core.health import (
+    FactorHealthMonitor,
+    HealthConfig,
+    HealthAlertLevel,
+    HealthAlert,
+    FactorHealthReport,
+)
+
+__version__ = "1.1.0"
 __all__ = [
     'FactorFingerprinter',
     'FactorFingerprint',
@@ -82,4 +90,9 @@ __all__ = [
     'ExtractedRule',
     'extract_from_text',
     'extract_to_meta',
+    'FactorHealthMonitor',
+    'HealthConfig',
+    'HealthAlertLevel',
+    'HealthAlert',
+    'FactorHealthReport',
 ]

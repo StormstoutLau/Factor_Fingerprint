@@ -5,8 +5,6 @@ Phase 6: 体制敏感性指标专项测试 (TDD)
 严格验证: 牛熊IC比、波动率条件IC相关性
 """
 import unittest
-import sys
-sys.path.insert(0, 'f:/Coding')
 import numpy as np
 import pandas as pd
 from Factor_Fingerprint.core.health import FactorHealthMonitor, HealthConfig

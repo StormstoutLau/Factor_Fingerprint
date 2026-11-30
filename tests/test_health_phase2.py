@@ -5,8 +5,6 @@ Phase 2: 效能指标专项测试 (TDD)
 严格验证每个效能指标的计算准确性。
 """
 import unittest
-import sys
-sys.path.insert(0, 'f:/Coding')
 import numpy as np
 import pandas as pd
 from scipy import stats as sp_stats

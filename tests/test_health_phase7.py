@@ -5,8 +5,6 @@ Phase 7: 综合评分+集成测试 (TDD)
 严格验证: 加权合成、等级判定、端到端流水线、批量、摘要、趋势
 """
 import unittest
-import sys
-sys.path.insert(0, 'f:/Coding')
 import numpy as np
 import pandas as pd
 from Factor_Fingerprint.core.health import (

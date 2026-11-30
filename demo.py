@@ -6,10 +6,13 @@ Factor_Fingerprint 模块演示脚本
 """
 
 import sys
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, 'f:/Coding')
+# 把本仓的父目录加入 sys.path，使 `import Factor_Fingerprint` 在任意 checkout 位置可用
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from Factor_Fingerprint import (
     FactorFingerprinter,
@@ -27,7 +30,7 @@ def generate_test_data(n_periods=120, n_stocks=50, ar1_strength=0.7):
 
     data = pd.DataFrame(index=dates, columns=stocks)
     for col in stocks:
-        np.random.seed(ord(col[-1]))
+        np.random.seed(abs(hash(col)) % (2 ** 32))
         eps = np.random.normal(0, 1, n_periods)
         y = np.zeros(n_periods)
         for t in range(1, n_periods):
@@ -145,19 +148,23 @@ def demo_integration():
     classifier = AdaptiveFactorClassifier()
     classification = classifier.classify(fp)
     print(f"\n3. 分类结果:")
-    print(f"   硬分类: {classification['hard_class'].value}")
-    print(f"   软分类: 静态={classification['soft_prob']['static']:.2%}, "
-          f"混合={classification['soft_prob']['mixed']:.2%}, "
-          f"动态={classification['soft_prob']['dynamic']:.2%}")
+    print(f"   主类型: {classification.primary_type.value}")
+    print(f"   主类型概率: {classification.primary_prob:.2%}")
+    if classification.secondary_type:
+        print(f"   次类型: {classification.secondary_type.value} "
+              f"({classification.secondary_prob:.2%})")
+    print(f"   置信度: {classification.confidence:.2%}")
 
     # 4. 一致性检查
+    #    语义侧必须用 inferred_factor_type（稳定性类别），
+    #    不能用 category（风格类别 'momentum'/'value'），两者不在同一套分类学上
     print(f"\n4. 一致性检查:")
-    semantic_category = semantic_result.category
-    data_category = classification['hard_class'].value
-    if semantic_category == data_category:
-        print(f"   ✅ 语义先验与数据后验一致: {semantic_category}")
+    semantic_stability = semantic_result.inferred_factor_type or 'unknown'
+    data_type = classification.primary_type.value
+    if semantic_stability == data_type:
+        print(f"   ✅ 语义先验与统计分类一致: {data_type}")
     else:
-        print(f"   ⚠️ 不一致: 语义={semantic_category}, 数据={data_category}")
+        print(f"   ⚠️ 不一致: 语义稳定性={semantic_stability}, 统计分类={data_type}")
         print(f"      可能原因: 因子构造与表现不符，或数据周期不足")
 
 

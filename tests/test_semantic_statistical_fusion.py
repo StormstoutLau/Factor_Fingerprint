@@ -7,14 +7,12 @@
 """
 
 import unittest
-import numpy as np
 import sys
-import os
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+import numpy as np
 
-from core.fingerprint import FactorFingerprint, FactorType
-from core.classifier import ClassificationResult
+from Factor_Fingerprint.core.fingerprint import FactorFingerprint, FactorType
+from Factor_Fingerprint.core.classifier import ClassificationResult
 
 
 class TestSemanticPrior(unittest.TestCase):
@@ -22,7 +20,7 @@ class TestSemanticPrior(unittest.TestCase):
 
     def test_semantic_prior_creation(self):
         """测试 SemanticPrior 能正确创建"""
-        from core.semantic_fusion import SemanticPrior
+        from Factor_Fingerprint.core.semantic_fusion import SemanticPrior
         
         prior = SemanticPrior(
             expected_type=FactorType.STATIC,
@@ -36,7 +34,7 @@ class TestSemanticPrior(unittest.TestCase):
     
     def test_ar1_prior_mapping_static(self):
         """测试静态因子的 AR(1) 先验分布"""
-        from core.semantic_fusion import SemanticPrior
+        from Factor_Fingerprint.core.semantic_fusion import SemanticPrior
         
         prior = SemanticPrior(expected_type=FactorType.STATIC)
         mean, std = prior.to_ar1_prior()
@@ -46,7 +44,7 @@ class TestSemanticPrior(unittest.TestCase):
     
     def test_ar1_prior_mapping_dynamic(self):
         """测试动态因子的 AR(1) 先验分布"""
-        from core.semantic_fusion import SemanticPrior
+        from Factor_Fingerprint.core.semantic_fusion import SemanticPrior
         
         prior = SemanticPrior(expected_type=FactorType.DYNAMIC)
         mean, std = prior.to_ar1_prior()
@@ -56,7 +54,7 @@ class TestSemanticPrior(unittest.TestCase):
     
     def test_ar1_prior_mapping_mixed(self):
         """测试混合因子的 AR(1) 先验分布"""
-        from core.semantic_fusion import SemanticPrior
+        from Factor_Fingerprint.core.semantic_fusion import SemanticPrior
         
         prior = SemanticPrior(expected_type=FactorType.MIXED)
         mean, std = prior.to_ar1_prior()
@@ -66,8 +64,8 @@ class TestSemanticPrior(unittest.TestCase):
     
     def test_from_extracted_rule(self):
         """测试从 ExtractedRule 创建 SemanticPrior"""
-        from core.semantic import ExtractedRule
-        from core.semantic_fusion import SemanticPrior
+        from Factor_Fingerprint.core.semantic import ExtractedRule
+        from Factor_Fingerprint.core.semantic_fusion import SemanticPrior
         
         rule = ExtractedRule()
         rule.category = 'value'
@@ -86,7 +84,7 @@ class TestBayesianClassifier(unittest.TestCase):
 
     def test_classify_without_prior(self):
         """测试无先验时退化为纯统计分类"""
-        from core.semantic_fusion import BayesianFactorClassifier
+        from Factor_Fingerprint.core.semantic_fusion import BayesianFactorClassifier
         
         classifier = BayesianFactorClassifier()
         fp = FactorFingerprint(ar1_median=0.85)
@@ -98,7 +96,7 @@ class TestBayesianClassifier(unittest.TestCase):
     
     def test_classify_with_consistent_prior(self):
         """测试先验与统计一致时提升置信度"""
-        from core.semantic_fusion import BayesianFactorClassifier, SemanticPrior
+        from Factor_Fingerprint.core.semantic_fusion import BayesianFactorClassifier, SemanticPrior
         
         classifier = BayesianFactorClassifier()
         fp = FactorFingerprint(ar1_median=0.85)
@@ -115,7 +113,7 @@ class TestBayesianClassifier(unittest.TestCase):
     
     def test_classify_with_conflicting_prior_insufficient_data(self):
         """测试数据不足时优先信任语义先验"""
-        from core.semantic_fusion import BayesianFactorClassifier, SemanticPrior
+        from Factor_Fingerprint.core.semantic_fusion import BayesianFactorClassifier, SemanticPrior
         
         classifier = BayesianFactorClassifier()
         fp = FactorFingerprint(ar1_median=np.nan)
@@ -128,7 +126,7 @@ class TestBayesianClassifier(unittest.TestCase):
     
     def test_classify_with_conflicting_prior_sufficient_data(self):
         """测试数据充足但冲突时标记为软分类"""
-        from core.semantic_fusion import BayesianFactorClassifier, SemanticPrior
+        from Factor_Fingerprint.core.semantic_fusion import BayesianFactorClassifier, SemanticPrior
         
         classifier = BayesianFactorClassifier()
         fp = FactorFingerprint(ar1_median=0.85)
@@ -145,8 +143,8 @@ class TestConflictArbitrator(unittest.TestCase):
 
     def test_consistent_results(self):
         """测试语义与统计一致时高置信度锁定"""
-        from core.semantic_fusion import ConflictArbitrator, SemanticPrior
-        from core.classifier import ClassificationResult
+        from Factor_Fingerprint.core.semantic_fusion import ConflictArbitrator, SemanticPrior
+        from Factor_Fingerprint.core.classifier import ClassificationResult
         
         arbitrator = ConflictArbitrator()
         semantic = SemanticPrior(expected_type=FactorType.STATIC)
@@ -163,8 +161,8 @@ class TestConflictArbitrator(unittest.TestCase):
     
     def test_insufficient_data_trusts_semantic(self):
         """测试数据不足时信任语义"""
-        from core.semantic_fusion import ConflictArbitrator, SemanticPrior
-        from core.classifier import ClassificationResult
+        from Factor_Fingerprint.core.semantic_fusion import ConflictArbitrator, SemanticPrior
+        from Factor_Fingerprint.core.classifier import ClassificationResult
         
         arbitrator = ConflictArbitrator()
         semantic = SemanticPrior(expected_type=FactorType.STATIC, prior_strength=0.8)
@@ -180,8 +178,8 @@ class TestConflictArbitrator(unittest.TestCase):
     
     def test_observation_period_fallback(self):
         """测试观察期降级到混合"""
-        from core.semantic_fusion import ConflictArbitrator, SemanticPrior
-        from core.classifier import ClassificationResult
+        from Factor_Fingerprint.core.semantic_fusion import ConflictArbitrator, SemanticPrior
+        from Factor_Fingerprint.core.classifier import ClassificationResult
         
         arbitrator = ConflictArbitrator()
         semantic = SemanticPrior(expected_type=FactorType.STATIC)
@@ -198,8 +196,8 @@ class TestConflictArbitrator(unittest.TestCase):
     
     def test_persistent_conflict_alert(self):
         """测试持续冲突触发人工审查标记"""
-        from core.semantic_fusion import ConflictArbitrator, SemanticPrior
-        from core.classifier import ClassificationResult
+        from Factor_Fingerprint.core.semantic_fusion import ConflictArbitrator, SemanticPrior
+        from Factor_Fingerprint.core.classifier import ClassificationResult
         
         arbitrator = ConflictArbitrator()
         semantic = SemanticPrior(expected_type=FactorType.STATIC)
@@ -220,8 +218,8 @@ class TestSemanticStatisticalIntegration(unittest.TestCase):
 
     def test_full_pipeline_with_description(self):
         """测试带描述的完整流水线"""
-        from core.semantic_fusion import SemanticStatisticalFusion
-        from core.fingerprint import FactorFingerprinter
+        from Factor_Fingerprint.core.semantic_fusion import SemanticStatisticalFusion
+        from Factor_Fingerprint.core.fingerprint import FactorFingerprinter
         
         fusion = SemanticStatisticalFusion()
         
@@ -235,7 +233,7 @@ class TestSemanticStatisticalIntegration(unittest.TestCase):
     
     def test_cold_start_with_description(self):
         """测试冷启动：只有描述没有数据"""
-        from core.semantic_fusion import SemanticStatisticalFusion
+        from Factor_Fingerprint.core.semantic_fusion import SemanticStatisticalFusion
         
         fusion = SemanticStatisticalFusion()
         
@@ -249,7 +247,7 @@ class TestSemanticStatisticalIntegration(unittest.TestCase):
     
     def test_conflict_scenario(self):
         """测试冲突场景：语义说静态，统计说动态"""
-        from core.semantic_fusion import SemanticStatisticalFusion
+        from Factor_Fingerprint.core.semantic_fusion import SemanticStatisticalFusion
         
         fusion = SemanticStatisticalFusion()
         
