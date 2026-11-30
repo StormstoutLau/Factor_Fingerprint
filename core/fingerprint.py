@@ -90,6 +90,14 @@ class FingerprintConfig:
     vol_cluster_lags: int = 12          # 波动率聚集检验滞后阶数
     ar1_max_lag: int = 20               # 半衰期计算最大滞后阶数
 
+    def __post_init__(self):
+        # 半衰期非正会静默反转衰减方向（负值使越旧的期权重越高），
+        # 零值使权重全为 NaN —— 两者都不该等到提取中途才暴露
+        if self.decay_halflife <= 0:
+            raise ValueError(f"decay_halflife 必须为正数，当前 {self.decay_halflife}")
+        if self.min_window <= 0:
+            raise ValueError(f"min_window 必须为正数，当前 {self.min_window}")
+
 
 class FactorFingerprinter:
     """
@@ -100,8 +108,7 @@ class FactorFingerprinter:
 
     Usage:
         fingerprinter = FactorFingerprinter(
-            min_window=24,
-            decay_halflife=12
+            FingerprintConfig(min_window=24, decay_halflife=12)
         )
         fingerprint = fingerprinter.extract_fingerprint(factor_data)
         print(f"AR(1)中位数: {fingerprint.ar1_median:.4f}")

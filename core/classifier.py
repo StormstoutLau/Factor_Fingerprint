@@ -189,7 +189,7 @@ class AdaptiveFactorClassifier:
         elif hard_class == FactorType.DYNAMIC:
             distance = d_threshold - ar1
         else:
-            # 混合因子：距离边界越远，置信度越低
+            # 混合因子：距最近边界的距离越大，说明越处在混合带中央，置信度越高
             distance_to_static = s_threshold - ar1
             distance_to_dynamic = ar1 - d_threshold
             distance = min(distance_to_static, distance_to_dynamic)

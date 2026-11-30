@@ -83,6 +83,34 @@ def test_exponential_weights_empty():
 
 
 # --------------------------------------------------------------------------
+# OCR 复审#11：非正半衰期会静默反转衰减方向，须在构造期就拒绝
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("halflife", [0, -5])
+def test_nonpositive_halflife_rejected(halflife):
+    with pytest.raises(ValueError):
+        FingerprintConfig(decay_halflife=halflife)
+
+
+def test_nonpositive_min_window_rejected():
+    with pytest.raises(ValueError):
+        FingerprintConfig(min_window=0)
+
+
+# --------------------------------------------------------------------------
+# OCR 复审#2：类 docstring 的 Usage 必须能照抄运行
+# --------------------------------------------------------------------------
+
+def test_class_docstring_usage_matches_constructor():
+    """`FactorFingerprinter(min_window=...)` 曾直接 TypeError——
+    构造器只接受一个 FingerprintConfig。"""
+    with pytest.raises(TypeError):
+        FactorFingerprinter(min_window=24, decay_halflife=12)
+    # 文档给出的形态必须可用
+    FactorFingerprinter(FingerprintConfig(min_window=24, decay_halflife=12))
+
+
+# --------------------------------------------------------------------------
 # INV-4 / R-05b：AR(1) 回归对必须在时间上相邻
 # --------------------------------------------------------------------------
 

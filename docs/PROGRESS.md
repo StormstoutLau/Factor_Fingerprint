@@ -9,13 +9,13 @@
 
 | 批次 | 档位 | 状态 | 产出 | 依据 |
 |------|------|------|------|------|
-| P-001 review-remediation | **T1** | 已验收（见 CHECKLIST §10） | [spec/review-remediation/](../spec/review-remediation/) 四文档 + 代码修复 + 209 测试 | T1：改动命中 `core/`（运行时）、`pyproject.toml`（契约）、`tests/`、公开接口签名 → Layer-1 → 完整管线 |
+| P-001 review-remediation | **T1** | 已验收 + 异构复审闭环（见 CHECKLIST §8.6/§10） | [spec/review-remediation/](../spec/review-remediation/) 四文档 + 代码修复 + 214 测试 | T1：改动命中 `core/`（运行时）、`pyproject.toml`（契约）、`tests/`、公开接口签名 → Layer-1 → 完整管线 |
 
 ## 二、P-001 摘要
 
 - **输入**：外部评审报告 7 项（2 HIGH / 5 MEDIUM）+ `open-code-review v1.13.3` 全仓审计 71 findings（12 文件 + health.py 补扫）
-- **结果**：评审 7 项全部修复；OCR 的 CRITICAL/HIGH 全部处置（含 2 项判定为不成立/部分不成立）；MEDIUM 正确性项 9 项修复、其余登记为未决项
-- **测试**：基线 3 failed / 123 passed → **209 passed / 0 failed**
+- **结果**：评审 7 项全部修复；OCR 的 CRITICAL/HIGH 全部处置（含 2 项判定为不成立/部分不成立）；MEDIUM 正确性项 11 项修复、其余登记为未决项；**修复后再审 13 findings，0 critical / 0 high ⇒ 无 P1 回归**
+- **测试**：基线 3 failed / 123 passed → **214 passed / 0 failed**（含 OCR 复审后的 4 项补充测试）
 - **版本**：1.0.0 → **1.1.0**（含 3 项破坏性签名/键变更，见 README 变更记录）
 
 ## 三、未决项优先级表
@@ -29,7 +29,9 @@
 | U-19 | health 评分口径：计算了但不进分的指标 + 双侧 p 值打分 | 数值/产品决策 | 中 | 用户裁决评分权重 |
 | U-4 | 扩展窗口（walk-forward）指纹 | 功能 | 低 | 出现循环内重复调用同一面板的调用点 |
 | U-2 | 指纹 13 维对下游的实际增益 | 研究 | 低 | `benchmarks/` 出现真实面板数据 |
-| U-5~U-17 | 语义层/性能/健壮性杂项（见 DESIGN §11.1） | 各类 | 低 | 各自触发条件 |
+| U-23 | AR(1) 变异系数筛选尺度依赖（近单位根序列被误丢） | 数值 | 中 | 真实面板下被筛占比 > 5% |
+| U-24 | 退化序列 NaN 经 skew/kurt/autocorr 传播 | 健壮性 | 中 | 指标 NaN 而有效期数 >= 3 |
+| U-5~U-17、U-25、U-26 | 语义层/性能/噪音杂项（见 DESIGN §11.1） | 各类 | 低 | 各自触发条件 |
 
 ## 四、执行序
 

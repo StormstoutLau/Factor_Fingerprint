@@ -489,6 +489,7 @@ Factor_Fingerprint/
 - 语义-统计融合实现真正的正态-正态共轭后验，并消除「先验融合两次」；数据充足度改为基于期数与截面覆盖率。
 - 知识图谱别名索引（此前别名从不被检索）；`SemanticMatcher` 次级匹配死分支。
 - 全 NaN 指纹的迁移距离改为「不可比」（此前返回 0.0，恰在数据最不足时压制告警）。
+- `FingerprintConfig` 在构造期拒绝非正的 `decay_halflife` / `min_window`（此前 `decay_halflife=0` 产出全 NaN 权重、负值会**静默反转衰减方向**，使越旧的期权重越高）。
 - `classify` 的 UNKNOWN 分支不再标 `is_hard=True`；`confidence` 与 `primary_type` 同源。
 - 顶层导出 `FactorHealthMonitor` 等 health 公共 API。
 - `demo.py` 不再在分类步骤崩溃（对 dataclass 做字典下标）。

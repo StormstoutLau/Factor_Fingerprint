@@ -554,6 +554,7 @@ see [spec/review-remediation/](spec/review-remediation/).
 - The semantic-statistical fusion now performs a real normal-normal conjugate posterior, and the double-fusion path is gone; data sufficiency is based on period count and cross-sectional coverage.
 - Knowledge-graph alias lookup, and the dead partial-match branch in `SemanticMatcher`.
 - Distance between two all-NaN fingerprints is now "incomparable" (NaN) instead of 0.0.
+- `FingerprintConfig` now rejects non-positive `decay_halflife` / `min_window` at construction (previously `decay_halflife=0` produced all-NaN weights and a negative value **silently inverted the decay**, weighting older periods higher).
 - `classify` no longer marks UNKNOWN as hard; `confidence` now describes `primary_type`.
 - `FactorHealthMonitor` and friends are exported from the package root.
 - `demo.py` no longer crashes at the classification step.

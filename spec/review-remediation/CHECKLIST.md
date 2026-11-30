@@ -28,6 +28,7 @@ upstream: null
 | 实现后（绿） | `python -m pytest -q` | **210 passed** |
 | 实现后（绿，FutureWarning 升级为错误） | `python -m pytest -q -W error::FutureWarning` | **210 passed** |
 | 端到端冒烟 | `python demo.py` | 退出码 0，4 段演示全输出 |
+| 复审修复后（OCR 复审 3 项落地） | `python -m pytest -q` | **214 passed** |
 
 红阶段的关键单项读数（逐条，非汇总推算）：
 
@@ -352,23 +353,34 @@ upstream: null
 | recommendation ①②③④ | — | ✅ 全部落地 |
 | recommendation ⑤（单一事实来源） | — | ⏸ 登记 U-1（跨仓 Type-1，需另立 ADR 与用户裁决） |
 
-### 8.6 OCR 复审结果
+### 8.6 OCR 复审结果（修复后再审，已取回）
 
-> 复审对象：本批改动过的文件（`fingerprint.py` / `classifier.py` / `semantic_fusion.py` / `semantic.py` / `monitor.py` / `pyproject.toml`）。
-> 复审为**只标记不改写**（RULE-5 单向权限），处置由实现者执行。
+| 项 | 值 |
+|----|----|
+| 命令 | `ocr scan --path core/semantic_fusion.py,core/classifier.py,core/fingerprint.py` |
+| session | `9d54b0ae-8aba-41cd-841b-2f80e6930a4b` |
+| 基座 | provider `local` / model `qwen3.8-flash-next`（与实现者异基座，RULE-5） |
+| 读数 | 3 文件 / **13 findings**：0 critical、0 high、6 medium、7 low，耗时 17m6s，无 warning |
+| 权限 | 只标记，修复由实现者执行后复验（RULE-5 单向权限） |
 
-**状态：未取回结果。** 复审已两次启动（session `08a3b931-…` 因 PowerShell 参数引号问题失败；第二次窄范围复审在本批提交时点仍未返回 JSON）。因此本批的「修复后验证」由以下**已出具**的证据承担，而非复审：
+**结论：0 critical / 0 high ⇒ 本批修复未引入 P1 回归。** 13 项逐条处置：
 
-| 已出具的修复后验证 | 等级 | 读数 |
-|---|---|---|
-| 全量测试 | E1 | 210 passed / 0 failed |
-| FutureWarning 升级为错误的测试 | E1 | 210 passed |
-| 对抗性探针脚本（11 项边界） | E2 | 全部通过，见 §2.7 |
-| 改名目录 `pip install .` + 导入 | E1 | exit 0，site-packages 命中 |
-| `python demo.py` 端到端 | E1 | exit 0，4 段全输出 |
-| 静态读码复核本批全部改动行 | E3 | 见三个提交 diff |
+| # | 复审发现 | 判定 | 处置 |
+|---|---------|------|------|
+| R#2 | `fingerprint.py` 类 docstring 的 `Usage` 写 `FactorFingerprinter(min_window=24, ...)`，照抄即 `TypeError`（构造器只收 `config`） | **CONFIRMED**（实测复现） | ✅ 已修 + `test_class_docstring_usage_matches_constructor` |
+| R#11 | `_exponential_weights` 未校验 `decay_halflife`：0 → 权重全 NaN；**负值 → 衰减方向反转，越旧的期权重越高**（静默错误） | **CONFIRMED**（实测：`halflife=-5` 时 w[0]=0.1726 > w[-1]=0.0496） | ✅ 已修：`FingerprintConfig.__post_init__` 构造期拒绝非正 `decay_halflife` / `min_window` + 3 个测试 |
+| R#10 | `classifier.py` 注释「距离边界越远，置信度越低」与实现相反（代码是越高） | **CONFIRMED** | ✅ 已改注释（代码行为是正确的，不动） |
+| R#4 | AR(1) 的变异系数筛选是**尺度依赖**的：近单位根序列（如价格水平，mean 100 / std 0.5）cv=0.005 < 0.01 被丢弃，使中位数来自有偏子集；`abs(mean)<1e-10` 分支里 cv 退化为带量纲的标准差却与无量纲阈值比较 | **CONFIRMED**（读码复核成立） | ⏸ 登记 U-23（改判据属数值口径变更，需与真实面板一起定标） |
+| R#5 | 恒定/退化序列的 NaN 会经 `row.skew()` / `row.kurtosis()` / `series.autocorr()` 传播毁掉整指标；`_manual_ljungbox` 假设 `n > lags` | **CONFIRMED**（与本批 O-H2 同族但在不同函数） | ⏸ 登记 U-24 |
+| R#1 | `_compute_confidence` 的 `0.2` 是魔数（恰为默认混合带半宽），阈值改动后失配；`abs()` 掩盖负距离 | 部分成立（当前调用路径下 primary==hard_class，不触发负距离） | ⏸ 登记 U-25 |
+| R#3 | 逐股票/逐期 Python 循环可向量化 | 与首轮 #18 同 | 已登记 **U-7** |
+| R#6 | `semantic_analyzer` 建而未用 + `from_description` 每次新建整套 tokenizer/KG | 与首轮 #33 同，复审补充了代价量化 | 已登记 **U-10** |
+| R#12 | `conflict_history` 只追加、无消费者、无上限 | 与首轮 #21 同 | 已登记 **U-8** |
+| R#7 | 三个模块存在未使用导入（`List`/`Tuple`/`Any`/`field`） | CONFIRMED，但**均为基线既有**（`git show 68df72a` 对比计数相同），非本批引入 | ⏸ 登记 U-26（零风险清理，留待独立小批以免污染本批 diff） |
+| R#8 | `ClassificationConfig` 未校验 `static > dynamic`，交换后 MIXED 不可达且 `abs()` 掩盖 | CONFIRMED（基线既有） | ⏸ 并入 U-25 |
+| R#9 | f-string 在日志级别关闭时仍急切格式化 | CONFIRMED（基线既有，风格项） | ⏸ 登记 U-26 |
 
-**缺口声明（诚实）**：异构基座对**修复后代码**的再审计未完成。首轮审计（修复前）的 71 findings 已全部处置，但「修复是否引入新缺陷」这一问句只由实现者自查（同基座）覆盖，未获异构复核。已登记为 CHECKLIST §11 后续行动。
+**复验读数**：复审修复后 `pytest -q` → **214 passed**（新增 4 个测试），`python demo.py` 退出码 0。
 
 ## 9. 文档完整性
 
