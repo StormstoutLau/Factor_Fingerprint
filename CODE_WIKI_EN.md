@@ -791,7 +791,7 @@ Regime       ── 0.10 ─┘
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `evaluate_health` | `(factor_name, factor_data, returns_data, market_cap_data, volume_data) -> FactorHealthReport` | Evaluate single factor health |
+| `evaluate_health` | `(factor_name, factor_data, returns_data, market_cap_data) -> FactorHealthReport` | Evaluate single factor health |
 | `evaluate_health_batch` | `(factor_dict, returns_data, ...) -> Dict[str, FactorHealthReport]` | Batch evaluate multiple factors |
 | `get_health_summary` | `(factor_name=None) -> pd.DataFrame` | Get health summary table |
 | `get_health_trend` | `(factor_name, lookback=12) -> pd.DataFrame` | Get last N periods health trend |

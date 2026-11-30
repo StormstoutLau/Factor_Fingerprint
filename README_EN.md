@@ -127,11 +127,11 @@ Comprehensively evaluates factor health across five dimensions (crowding, effica
 
 ```bash
 # Clone the repository
-git clone https://github.com/StormstoutLau/factor_pipeline.git
-cd factor_pipeline/Factor_Fingerprint
+git clone https://github.com/StormstoutLau/Factor_Fingerprint.git
+cd Factor_Fingerprint
 
 # Install dependencies
-pip install numpy pandas scipy jieba
+pip install numpy pandas scipy statsmodels jieba
 ```
 
 ### Basic Usage
@@ -464,21 +464,30 @@ The two are **complementary, not substitutes**, jointly forming a complete facto
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `classify` | `(fp: FactorFingerprint) -> Dict` | Classify a single factor |
-| `batch_classify` | `(fps: Dict[str, FactorFingerprint]) -> Dict[str, Dict]` | Batch classification |
+| `classify` | `(fingerprint: FactorFingerprint) -> ClassificationResult` | Classify a single factor (dataclass, attribute access) |
+| `batch_classify` | `(fingerprints: Dict[str, FactorFingerprint]) -> Dict[str, ClassificationResult]` | Batch classification |
+| `get_classification_summary` | `(classifications) -> pd.DataFrame` | Per-factor detail table |
+| `get_summary` | `(df: pd.DataFrame) -> Dict[str, Any]` | Aggregate stats over the table above |
 
 ### SemanticStatisticalFusion
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `classify` | `(fingerprint, semantic_prior, data_coverage) -> ArbitratedResult` | Fused classification |
+| `classify` | `(description: str, fingerprint: FactorFingerprint, data_months: int = 0) -> ArbitratedResult` | Fused classification (semantic description + statistical fingerprint + months of data) |
+| `classify_batch` | `(descriptions, fingerprints, data_months=None) -> Dict[str, ArbitratedResult]` | Batch fused classification |
+
+### BayesianFactorClassifier
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `classify_with_prior` | `(fingerprint, prior=None, data_sufficiency=None) -> ClassificationResult` | Normal-normal conjugate posterior; `confidence` = posterior probability of the winning class |
 
 ### FactorHealthMonitor
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `evaluate_health` | `(factor_name, factor_data, returns_data=None, market_cap_data=None, volume_data=None) -> FactorHealthReport` | Evaluate a single factor's health across 5 dimensions |
-| `evaluate_health_batch` | `(factor_dict, returns_data=None, market_cap_data=None, volume_data=None) -> Dict[str, FactorHealthReport]` | Batch health evaluation |
+| `evaluate_health` | `(factor_name, factor_data, returns_data=None, market_cap_data=None) -> FactorHealthReport` | Evaluate a single factor's health across 5 dimensions |
+| `evaluate_health_batch` | `(factor_dict, returns_data=None, market_cap_data=None) -> Dict[str, FactorHealthReport]` | Batch health evaluation |
 | `get_health_summary` | `(factor_name=None) -> pd.DataFrame` | Health summary table (latest report per factor, or single factor's history) |
 
 ---
@@ -518,9 +527,43 @@ Factor_Fingerprint/
 
 ## Version Information
 
-- **Version**: v1.0.0
+- **Version**: v1.1.0
 - **Python**: 3.10+
-- **Dependencies**: numpy, pandas, scipy, jieba
+- **Dependencies**: numpy, pandas, scipy, statsmodels, jieba
+
+## Changelog
+
+### v1.1.0 (2026-12-01)
+
+Fixes driven by an external review and an independent `open-code-review` audit;
+see [spec/review-remediation/](spec/review-remediation/).
+
+**Breaking**
+
+- Removed the `volume_data` parameter from `evaluate_health` / `evaluate_health_batch` — it was accepted, forwarded and documented but never used in any computation.
+- Removed dead config `ClassificationConfig.mixed_zone_width` and `MonitorConfig.migration_consecutive`.
+- `get_summary` return keys changed: dropped `boundary_count` / `avg_ar1` (their source columns never existed in this class's output, so the method always raised `KeyError`), added `unknown_count` / `hard_count`.
+
+**Correctness**
+
+- `jieba` is now declared in `pyproject.toml` (previously a spec-only install broke `import Factor_Fingerprint`).
+- `complexity_need` operator-precedence bug: the whole weighted sum was discarded when `js_mean` was NaN.
+- `_exponential_weights` now uses `ln2/halflife`, so one half-life really halves the weight (was a ratio of e).
+- AR(1) now pairs `shift(1)` against the original index before dropping NaN, so non-adjacent periods are no longer treated as lag-1.
+- Rank IC is now paired by date index instead of row position; bull/bear IC ratio and vol-conditional IC align by date too.
+- The semantic-statistical fusion now performs a real normal-normal conjugate posterior, and the double-fusion path is gone; data sufficiency is based on period count and cross-sectional coverage.
+- Knowledge-graph alias lookup, and the dead partial-match branch in `SemanticMatcher`.
+- Distance between two all-NaN fingerprints is now "incomparable" (NaN) instead of 0.0.
+- `classify` no longer marks UNKNOWN as hard; `confidence` now describes `primary_type`.
+- `FactorHealthMonitor` and friends are exported from the package root.
+- `demo.py` no longer crashes at the classification step.
+
+**Tests & repo hygiene**
+
+- 7 new test files; test count 126 → 209, all green (baseline had 3 failures).
+- Hard-coded absolute paths removed from tests and `demo.py` (now handled by `tests/conftest.py`).
+- Untracked the accidentally committed `core/__pycache__/*.pyc`; `.gitignore` now covers `.env`.
+- Packaging uses an explicit `package-dir` mapping instead of depending on the checkout directory name.
 - **Build date**: 2026.05.17
 - **Status**: STABLE
 - **License**: MIT

@@ -790,7 +790,7 @@ stability = max_count / 6
 
 | 方法 | 签名 | 说明 |
 |------|------|------|
-| `evaluate_health` | `(factor_name, factor_data, returns_data, market_cap_data, volume_data) -> FactorHealthReport` | 评估单个因子健康度 |
+| `evaluate_health` | `(factor_name, factor_data, returns_data, market_cap_data) -> FactorHealthReport` | 评估单个因子健康度 |
 | `evaluate_health_batch` | `(factor_dict, returns_data, ...) -> Dict[str, FactorHealthReport]` | 批量评估多个因子 |
 | `get_health_summary` | `(factor_name=None) -> pd.DataFrame` | 获取健康度摘要表 |
 | `get_health_trend` | `(factor_name, lookback=12) -> pd.DataFrame` | 获取最近 N 期健康度趋势 |

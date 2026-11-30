@@ -112,11 +112,11 @@ AR(1) < 0.40  →  DYNAMIC (动态因子：反转、波动率变化)
 
 ```bash
 # 克隆仓库
-git clone https://github.com/StormstoutLau/factor_pipeline.git
-cd factor_pipeline/Factor_Fingerprint
+git clone https://github.com/StormstoutLau/Factor_Fingerprint.git
+cd Factor_Fingerprint
 
 # 安装依赖
-pip install numpy pandas scipy jieba
+pip install numpy pandas scipy statsmodels jieba
 ```
 
 ### 基础用法
@@ -393,14 +393,30 @@ Factor_Fingerprint                Factor_Decoupler
 
 | 方法 | 签名 | 说明 |
 |------|------|------|
-| `classify` | `(fp: FactorFingerprint) -> Dict` | 分类单因子 |
-| `batch_classify` | `(fps: Dict[str, FactorFingerprint]) -> Dict[str, Dict]` | 批量分类 |
+| `classify` | `(fingerprint: FactorFingerprint) -> ClassificationResult` | 分类单因子（dataclass，属性访问） |
+| `batch_classify` | `(fingerprints: Dict[str, FactorFingerprint]) -> Dict[str, ClassificationResult]` | 批量分类 |
+| `get_classification_summary` | `(classifications: Dict[str, ClassificationResult]) -> pd.DataFrame` | 分类明细表 |
+| `get_summary` | `(df: pd.DataFrame) -> Dict[str, Any]` | 对上一行的表做汇总统计 |
 
 ### SemanticStatisticalFusion
 
 | 方法 | 签名 | 说明 |
 |------|------|------|
-| `classify` | `(fingerprint, semantic_prior, data_coverage) -> ArbitratedResult` | 融合分类 |
+| `classify` | `(description: str, fingerprint: FactorFingerprint, data_months: int = 0) -> ArbitratedResult` | 融合分类（语义描述 + 统计指纹 + 数据月数） |
+| `classify_batch` | `(descriptions, fingerprints, data_months=None) -> Dict[str, ArbitratedResult]` | 批量融合分类 |
+
+### BayesianFactorClassifier
+
+| 方法 | 签名 | 说明 |
+|------|------|------|
+| `classify_with_prior` | `(fingerprint, prior=None, data_sufficiency=None) -> ClassificationResult` | 正态-正态共轭后验融合；`confidence` = 后验落在胜出类别域内的概率 |
+
+### FactorHealthMonitor
+
+| 方法 | 签名 | 说明 |
+|------|------|------|
+| `evaluate_health` | `(factor_name, factor_data, returns_data=None, market_cap_data=None) -> FactorHealthReport` | 五维健康度评估 |
+| `evaluate_health_batch` | `(factor_dict, returns_data=None, market_cap_data=None) -> Dict[str, FactorHealthReport]` | 批量评估 |
 
 ---
 
@@ -408,21 +424,32 @@ Factor_Fingerprint                Factor_Decoupler
 
 ```
 Factor_Fingerprint/
-├── __init__.py                 # 包入口，导出核心类
+├── __init__.py                 # 包入口，导出核心类（含 health）
+├── pyproject.toml              # PEP 621 元数据与依赖声明
 ├── core/
-│   ├── __init__.py             # 核心模块入口
+│   ├── __init__.py             # 核心子包入口
 │   ├── fingerprint.py          # 因子指纹提取器
 │   ├── classifier.py           # 自适应分类器
 │   ├── semantic.py             # 语义理解系统
-│   ├── semantic_fusion.py      # 语义-统计融合
-│   └── monitor.py              # 迁移监测
+│   ├── semantic_fusion.py      # 语义-统计融合（共轭后验）
+│   ├── monitor.py              # 迁移监测
+│   └── health.py               # 五维健康度监测
 ├── tests/
-│   └── test_semantic_statistical_fusion.py  # 融合测试
-├── docs/
-│   ├── factor_prior_semantic_analysis.md    # 语义分析文档
-│   ├── factor_rule_based_fingerprint.md     # 规则指纹文档
-│   ├── nlp_rule_extraction_analysis.md      # NLP规则提取
-│   └── nlp_semantic_improvement.md          # 语义改进
+│   ├── conftest.py             # 路径注入（替代硬编码绝对路径）
+│   ├── test_health_phase{2..7}.py
+│   ├── test_fingerprint_golden.py
+│   ├── test_classifier_contract.py
+│   ├── test_bayesian_posterior.py
+│   ├── test_health_alignment.py
+│   ├── test_semantic_layer.py
+│   ├── test_monitor_distance.py
+│   ├── test_packaging.py
+│   └── test_semantic_statistical_fusion.py
+├── spec/
+│   ├── SPEC 流程四文档（review-remediation/）
+│   └── templates/              # RESEARCH/DESIGN/IMPLEMENTATION/CHECKLIST 模板
+├── SPEC_PROCESS.md             # Spec 驱动开发规范（本仓遵守的流程宪法）
+├── docs/                       # 设计与研究文档、PROGRESS、dev-log
 ├── demo.py                     # 演示脚本
 └── README.md                   # 本文档
 ```
@@ -431,9 +458,44 @@ Factor_Fingerprint/
 
 ## 版本信息
 
-- **版本**: v1.0.0
+- **版本**: v1.1.0
 - **Python**: 3.10+
-- **依赖**: numpy, pandas, scipy, jieba
+- **依赖**: numpy, pandas, scipy, statsmodels, jieba
 - **构建日期**: 2026.05.17
 - **状态**: STABLE
 - **许可证**: MIT
+
+---
+
+## 变更记录
+
+### v1.1.0（2026-12-01）
+
+按外部评审意见与 `open-code-review` 独立审计修复，流程见 [spec/review-remediation/](spec/review-remediation/)。
+
+**破坏性变更**
+
+- 删除 `FactorHealthMonitor.evaluate_health` / `evaluate_health_batch` 的 `volume_data` 参数：该参数被接受、被透传、被文档描述，但从未参与任何计算。
+- 删除 `ClassificationConfig.mixed_zone_width` 与 `MonitorConfig.migration_consecutive`（死配置）。
+- `AdaptiveFactorClassifier.get_summary` 返回键变更：删除 `boundary_count` / `avg_ar1`（其数据源列在本类任何产出中都不存在，旧方法必定 `KeyError`），新增 `unknown_count` / `hard_count`。
+
+**正确性修复**
+
+- `pyproject.toml` 声明 `jieba`（此前按声明安装后 `import Factor_Fingerprint` 直接失败）。
+- `complexity_need` 的条件表达式优先级缺陷：`js_mean` 为 NaN 时整个加权和被清零。
+- `_exponential_weights` 半衰期口径改为 `ln2/halflife`（此前半衰期处权重比为 e 而非 2）。
+- AR(1) 改为在原索引上 `shift(1)` 后成对去 NaN（此前把跨缺口的不相邻两期当作 lag-1）。
+- Rank IC 改为按日期索引配对（此前按行位置，收益表日期集合不同则静默错配）；牛熊IC比与波动率条件IC同步改为按日期对齐。
+- 语义-统计融合实现真正的正态-正态共轭后验，并消除「先验融合两次」；数据充足度改为基于期数与截面覆盖率。
+- 知识图谱别名索引（此前别名从不被检索）；`SemanticMatcher` 次级匹配死分支。
+- 全 NaN 指纹的迁移距离改为「不可比」（此前返回 0.0，恰在数据最不足时压制告警）。
+- `classify` 的 UNKNOWN 分支不再标 `is_hard=True`；`confidence` 与 `primary_type` 同源。
+- 顶层导出 `FactorHealthMonitor` 等 health 公共 API。
+- `demo.py` 不再在分类步骤崩溃（对 dataclass 做字典下标）。
+
+**测试与仓库卫生**
+
+- 新增 7 个测试文件；测试总数 126 → 209，全绿（基线为 3 failed）。
+- 删除测试与 `demo.py` 中硬编码的盘符绝对路径，改由 `tests/conftest.py` 注入。
+- 取消跟踪误提交的 `core/__pycache__/*.pyc`；`.gitignore` 补 `.env` 族。
+- 打包改为 `package-dir` 映射，不再依赖 checkout 目录名。
