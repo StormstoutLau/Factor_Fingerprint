@@ -48,4 +48,5 @@ version: 1.0
 
 - Python 3.10 / Linux 未实测（本机仅 3.13.5 / Windows）
 - 未做全新虚拟环境的「只装声明依赖」验证，改用 AST 枚举导入面 ⊆ 声明集合的等价机械检查（`test_declared_dependencies_cover_all_imports`）
-- 未推送远端；推送由用户裁决
+- OCR 对**修复后代码**的复审未取回结果（两次启动：一次参数引号问题失败，一次未返回）→ 「修复是否引入新缺陷」目前只有实现者自查覆盖，缺异构复核；见 CHECKLIST §8.6 缺口声明
+- 本环境 egress 阻断 github.com，推送需在可联网环境执行
