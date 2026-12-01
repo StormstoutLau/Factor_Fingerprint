@@ -538,6 +538,13 @@ Factor_Fingerprint/
 Fixes driven by an external review and an independent `open-code-review` audit;
 see [spec/review-remediation/](spec/review-remediation/).
 
+**Addendum (P-002, second round of open-item closure — see [spec/open-items-round2/](spec/open-items-round2/))**
+
+- The decay dimension no longer scores "IC significantly improving" the same as "significantly deteriorating" (the two-sided Mann-Kendall p-value is now disambiguated by the already-computed `mk_tau`). Before the fix both measured 0.1.
+- Ratio metrics (long/short decay, bull/bear IC ratio) return NaN instead of ±inf when the denominator approaches zero — ±inf slips past the `not np.isnan(...)` guards and threshold comparisons, producing false alerts.
+- Health metrics are now explicitly partitioned into `SCORING_METRICS` / `DIAGNOSTIC_METRICS`; the 5 metrics that were computed but never scored are no longer invisible.
+- `SemanticStatisticalFusion` reuses its semantic analyzer instead of rebuilding the tokenizer + knowledge-graph stack on every classification.
+
 **Breaking**
 
 - Removed the `volume_data` parameter from `evaluate_health` / `evaluate_health_batch` — it was accepted, forwarded and documented but never used in any computation.

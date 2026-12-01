@@ -473,6 +473,13 @@ Factor_Fingerprint/
 
 按外部评审意见与 `open-code-review` 独立审计修复，流程见 [spec/review-remediation/](spec/review-remediation/)。
 
+**追加（P-002 未决项闭环第二轮，见 [spec/open-items-round2/](spec/open-items-round2/)）**
+
+- 衰减维度不再把「IC 显著改善」与「显著恶化」判为同分（Mann-Kendall 双侧 p 值改用已有 `mk_tau` 判向）。修复前实测两者衰减得分同为 0.1。
+- 比率型指标（多空收益衰减比、牛熊IC比）在分母趋零时返回 NaN 而非 ±inf —— 后者会穿过 `not np.isnan(...)` 守卫与阈值比较，造成假告警。
+- 健康度指标显式分区为 `SCORING_METRICS` / `DIAGNOSTIC_METRICS`，5 个「计算了但不进分」的指标不再隐身。
+- `SemanticStatisticalFusion` 复用语义分析器实例，不再每次分类重建分词+知识图谱栈。
+
 **破坏性变更**
 
 - 删除 `FactorHealthMonitor.evaluate_health` / `evaluate_health_batch` 的 `volume_data` 参数：该参数被接受、被透传、被文档描述，但从未参与任何计算。

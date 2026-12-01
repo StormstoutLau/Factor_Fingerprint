@@ -143,21 +143,29 @@ class SemanticPrior:
         )
     
     @classmethod
-    def from_description(cls, description: str) -> 'SemanticPrior':
+    def from_description(cls,
+                         description: str,
+                         analyzer: Optional['FactorSemanticUnderstanding'] = None
+                         ) -> 'SemanticPrior':
         """
         从自然语言描述直接创建 SemanticPrior
-        
+
         Parameters
         ----------
         description : str
             因子构造描述
-            
+        analyzer : FactorSemanticUnderstanding, optional
+            复用的语义分析器。缺省时新建一个；调用方持有实例时应传入——
+            构造一套 tokenizer + SRL + 知识图谱 + matcher 的代价不低，
+            批量分类里逐条重建会把它变成 O(n) 的固定开销。
+
         Returns
         -------
         SemanticPrior
             语义先验对象
         """
-        analyzer = FactorSemanticUnderstanding()
+        if analyzer is None:
+            analyzer = FactorSemanticUnderstanding()
         rule = analyzer.understand(description)
         return cls.from_extracted_rule(rule)
 
@@ -505,7 +513,9 @@ class SemanticStatisticalFusion:
             融合分类结果
         """
         # Step 1: 语义先验
-        semantic_prior = SemanticPrior.from_description(description)
+        semantic_prior = SemanticPrior.from_description(
+            description, self.semantic_analyzer
+        )
         logger.info(f"Semantic analysis: {semantic_prior.expected_type.value}, "
                    f"confidence={semantic_prior.confidence:.2f}")
 

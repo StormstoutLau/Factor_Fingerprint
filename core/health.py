@@ -149,6 +149,23 @@ class FactorHealthReport:
         }
 
 
+# 评分口径显式分区（U-19）：
+# SCORING_METRICS  = 被对应维度的 *_score 读取、参与健康分的指标
+# DIAGNOSTIC_METRICS = 仍计算、仍可触发告警，但**不参与评分**的指标
+# 二者必须覆盖全部 metrics 键且互不相交，由 tests/test_health_scoring.py 机械断言。
+SCORING_METRICS = frozenset({
+    'pairwise_corr_concentration', 'return_reversal',          # crowding
+    'effective_n', 'top5_concentration',                        # capacity
+    'mk_trend_pvalue', 'mk_tau', 'long_short_decay_ratio',      # decay
+    'bull_bear_ic_ratio', 'vol_conditional_ic_corr',            # regime
+})
+DIAGNOSTIC_METRICS = frozenset({
+    'position_hhi', 'turnover',                 # crowding：计算与告警有效，未纳入评分
+    'cap_weighted_concentration',               # capacity：同上
+    'rolling_ic_slope',                         # decay：同上
+})
+
+
 class FactorHealthMonitor:
     """
     因子健康度监测器
@@ -1252,11 +1269,21 @@ class FactorHealthMonitor:
         return score, metrics, alerts
 
     def _decay_score(self, metrics: Dict[str, float]) -> float:
-        """衰减综合得分"""
+        """衰减综合得分
+
+        Mann-Kendall 的 p 值是**双侧**的：趋势显著时无论方向都给出小 p。
+        旧实现把「小 p」一律当作坏，于是 IC 显著**改善**的因子衰减得分反而趋 0
+        —— 与衰减维度的语义正好相反。现用 mk_tau 判向：
+        仅「显著且向下」才扣分，「显著且向上」记满分，tau 不可得时退回旧口径。
+        """
         scores = []
         if 'mk_trend_pvalue' in metrics and not np.isnan(metrics['mk_trend_pvalue']):
-            # p值越大越好(越没有显著下降趋势)
-            scores.append(self._normalize_score(metrics['mk_trend_pvalue'], 1.0, 0.0))
+            tau = metrics.get('mk_tau', float('nan'))
+            if not np.isnan(tau) and tau > 0:
+                # _normalize_score 的值域是 [0, 100]，满分即 100
+                scores.append(100.0)
+            else:
+                scores.append(self._normalize_score(metrics['mk_trend_pvalue'], 1.0, 0.0))
         if 'long_short_decay_ratio' in metrics and not np.isnan(metrics['long_short_decay_ratio']):
             scores.append(self._normalize_score(metrics['long_short_decay_ratio'], 1.5, 0.3))
         if not scores:
@@ -1358,7 +1385,10 @@ class FactorHealthMonitor:
         ret_long = np.mean(long_short_rets[-long_window:])
 
         if abs(ret_long) < 1e-10:
-            return float('inf') if ret_short > 0 else float('-inf')
+            # 分母趋零 = 比率不可计算，返回 NaN 而非 ±inf：
+            # 下游一律只 guard `not np.isnan(...)`，±inf 会穿过阈值判定
+            # （如 decay_ratio < 0.50 对 -inf 恒真）造成假告警
+            return float('nan')
 
         return float(ret_short / ret_long)
 
@@ -1550,7 +1580,8 @@ class FactorHealthMonitor:
         mean_bear = np.mean(ic_bear)
 
         if abs(mean_bear) < 1e-10:
-            return np.nan if mean_bull < 0 else float('inf')
+            # 同 long_short_decay_ratio：不可计算返回 NaN，不用 ±inf 冒充极端值
+            return float('nan')
 
         return float(mean_bull / mean_bear)
 

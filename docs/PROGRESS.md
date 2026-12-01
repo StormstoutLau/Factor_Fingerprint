@@ -9,9 +9,19 @@
 
 | 批次 | 档位 | 状态 | 产出 | 依据 |
 |------|------|------|------|------|
+| P-002 open-items-round2 | **T1** | 已验收（见 CHECKLIST §10）：U-19 部分闭环、U-21/U-10 闭环，U-1 按裁决推迟 | [spec/open-items-round2/](../spec/open-items-round2/) 四文档 + 11 测试（214→225） | T1：改动命中 `core/`（运行时）+ 变更 `metrics` 契约语义 → Layer-1 |
 | P-001 review-remediation | **T1** | 已验收 + 异构复审闭环（见 CHECKLIST §8.6/§10） | [spec/review-remediation/](../spec/review-remediation/) 四文档 + 代码修复 + 214 测试 | T1：改动命中 `core/`（运行时）、`pyproject.toml`（契约）、`tests/`、公开接口签名 → Layer-1 → 完整管线 |
 
-## 二、P-001 摘要
+## 二、批次摘要
+
+### P-002 open-items-round2
+
+- **输入**：P-001 遗留 U-1~U-26，逐条**实测触发条件**（TRIGGERED 4 / not-met 17 / blocked 3 / closed 1）
+- **结果**：U-21、U-10 闭环；U-19 部分闭环（分区显式化 + Mann-Kendall 判向，实测改善与恶化因子曾同分 0.1）；U-1 按裁决推迟
+- **测试**：214 → **225 passed**
+- **未复现**：U-24（OCR 断言）、U-4（自查误报）—— 均记 FALSIFIED 而非实施
+
+### P-001 review-remediation
 
 - **输入**：外部评审报告 7 项（2 HIGH / 5 MEDIUM）+ `open-code-review v1.13.3` 全仓审计 71 findings（12 文件 + health.py 补扫）
 - **结果**：评审 7 项全部修复；OCR 的 CRITICAL/HIGH 全部处置（含 2 项判定为不成立/部分不成立）；MEDIUM 正确性项 11 项修复、其余登记为未决项；**修复后再审 13 findings，0 critical / 0 high ⇒ 无 P1 回归**
@@ -22,14 +32,15 @@
 
 | 编号 | 主题 | 类别 | 优先级 | 触发条件（可机械识别） |
 |------|------|------|--------|----------------------|
-| U-1 | 与 `factor_pipeline` 内化副本的单一事实来源 | 跨仓契约（Type-1） | 高 | 两仓 `fingerprint.py` diff 文件数 = 0 |
+| U-1 | 与 `factor_pipeline` 内化副本的单一事实来源 | 跨仓契约（Type-1） | 高 | **OPEN-DEFERRED（用户裁决 2026-12-01）**；实测 diff = **526 行 @2026-12-01**，判据要求 =0 |
 | U-18 | 包布局标准化（`src/` 布局） | 结构 | 高 | 首次 PyPI 发布，或 U-1 落地 |
 | U-11 | 依赖加兼容区间 | 发布 | 中 | 首次 PyPI 发布前 |
 | U-3 | `ar1_obs_sigma` 由截面离散度实测替代 | 数值 | 中 | `FactorFingerprint` 出现 `ar1_dispersion` 字段 |
-| U-19 | health 评分口径：计算了但不进分的指标 + 双侧 p 值打分 | 数值/产品决策 | 中 | 用户裁决评分权重 |
+| U-19 | health 评分口径 | 数值/产品决策 | 中 | **P-002 部分闭环**：分区显式化 + p 值判向已落地；权重定标待真实面板 |
 | U-4 | 扩展窗口（walk-forward）指纹 | 功能 | 低 | 出现循环内重复调用同一面板的调用点 |
 | U-2 | 指纹 13 维对下游的实际增益 | 研究 | 低 | `benchmarks/` 出现真实面板数据 |
 | U-23 | AR(1) 变异系数筛选尺度依赖（近单位根序列被误丢） | 数值 | 中 | 真实面板下被筛占比 > 5% |
+| U-27 / U-28 | tau 符号回归防护 / U-1 分叉监控 | 防护 | 低 | 见 open-items-round2 RESEARCH §6.4 |
 | U-24 | 退化序列 NaN 经 skew/kurt/autocorr 传播 | 健壮性 | 中 | 指标 NaN 而有效期数 >= 3 |
 | U-5~U-17、U-25、U-26 | 语义层/性能/噪音杂项（见 DESIGN §11.1） | 各类 | 低 | 各自触发条件 |
 
